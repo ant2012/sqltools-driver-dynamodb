@@ -24,9 +24,7 @@
     "mtxr.sqltools"
   ],
   "activationEvents": [
-    "*",
-    "onLanguage:sql",
-    "onCommand:sqltools.*"
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "scripts": {

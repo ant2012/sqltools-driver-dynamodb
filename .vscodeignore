@@ -6,3 +6,6 @@ esbuild.mjs
 scripts
 dev
 test
+.github
+.vscode
+.gitignore
