@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBClient, ExecuteStatementCommand, DescribeTableCommand, ListTablesCommand } from '@aws-sdk/client-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
-import { ContextValue } from '@sqltools/types';
-import { makeDriver } from '../helpers';
+import { ContextValue, NSDatabase } from '@sqltools/types';
+import { makeDriver, messageText, resolveConfig } from '../helpers';
 
 const ddb = mockClient(DynamoDBClient);
 const moviesTable = {
@@ -25,32 +25,32 @@ const moviesTable = {
 
 beforeEach(() => {
   ddb.reset();
-  ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({ Table: moviesTable as any });
+  ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({ Table: moviesTable as never });
 });
 afterEach(() => ddb.reset());
 
 describe('table actions', () => {
   it('showRecords selects every item from the table', async () => {
     ddb.on(ExecuteStatementCommand).resolves({ Items: [marshall({ year: 1, title: 'a' })] });
-    const [res] = await makeDriver().showRecords({ label: 'Movies' } as any, { limit: 50 });
+    const [res] = await makeDriver().showRecords({ label: 'Movies' } as never, { limit: 50 });
     assert.equal(ddb.commandCalls(ExecuteStatementCommand)[0].args[0].input.Statement, 'SELECT * FROM "Movies"');
     assert.deepEqual(res.results, [{ year: 1, title: 'a' }]);
   });
 
   it('describeTable lists declared attributes with their key role', async () => {
-    const [res] = await makeDriver().describeTable({ label: 'Movies' } as any, {});
+    const [res] = await makeDriver().describeTable({ label: 'Movies' } as never, {});
     assert.deepEqual(res.cols, ['attribute', 'type', 'key']);
     assert.deepEqual(res.results, [
       { attribute: 'year', type: 'N', key: 'HASH' },
       { attribute: 'title', type: 'S', key: 'RANGE' },
       { attribute: 'lang', type: 'S', key: 'index:byLang' },
     ]);
-    assert.match(String((res.messages[0] as any).message), /Status: ACTIVE, items: 3/);
+    assert.match(messageText(res.messages[0]), /Status: ACTIVE, items: 3/);
   });
 
   it('describeTable shows an empty result for a table with no declared attributes', async () => {
     ddb.on(DescribeTableCommand, { TableName: 'Bare' }).resolves({ Table: { TableName: 'Bare' } });
-    const [res] = await makeDriver().describeTable({ label: 'Bare' } as any, {});
+    const [res] = await makeDriver().describeTable({ label: 'Bare' } as never, {});
     assert.deepEqual(res.results, []);
     assert.deepEqual(res.cols, []);
   });
@@ -72,14 +72,14 @@ describe('values', () => {
     const [res] = await makeDriver().query(`UPDATE "Movies" SET rating = 9 WHERE "year" = 1 AND "title" = 't'`, {});
     assert.deepEqual(res.results, []);
     assert.deepEqual(res.cols, []);
-    assert.match(String((res.messages[0] as any).message), /^0 item\(s\)$/);
+    assert.match(messageText(res.messages[0]), /^0 item\(s\)$/);
   });
 
   it('reports a non-Error rejection as text', async () => {
-    ddb.on(ExecuteStatementCommand).rejects('plain failure' as any);
+    ddb.on(ExecuteStatementCommand).rejects('plain failure' as never);
     const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
     assert.equal(res.error, true);
-    assert.match(String((res.messages[0] as any).message), /plain failure/);
+    assert.match(messageText(res.messages[0]), /plain failure/);
   });
 
   it('runs nothing for an empty editor', async () => {
@@ -97,28 +97,28 @@ describe('values', () => {
 
 describe('explorer edge cases', () => {
   it('shows the Tables group for a connected connection too', async () => {
-    const children = await makeDriver().getChildrenForItem({ item: { type: ContextValue.CONNECTED_CONNECTION } as any });
+    const children = await makeDriver().getChildrenForItem({ item: { type: ContextValue.CONNECTED_CONNECTION } as never });
     assert.deepEqual(children.map((c) => c.label), ['Tables']);
   });
 
   it('returns no children for item types DynamoDB does not have', async () => {
-    assert.deepEqual(await makeDriver().getChildrenForItem({ item: { type: ContextValue.FUNCTION } as any }), []);
+    assert.deepEqual(await makeDriver().getChildrenForItem({ item: { type: ContextValue.FUNCTION } as never }), []);
   });
 
   it('lists no tables when the account has none', async () => {
     ddb.on(ListTablesCommand).resolves({});
-    assert.deepEqual(await makeDriver().getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as any }), []);
+    assert.deepEqual(await makeDriver().getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as never }), []);
   });
 
   it('searches columns across the given tables', async () => {
-    const found = await makeDriver().searchItems(ContextValue.COLUMN, 'LA', { tables: [{ label: 'Movies' }] });
+    const found = await makeDriver().searchItems(ContextValue.COLUMN, 'LA', { tables: [{ label: 'Movies' } as NSDatabase.ITable] });
     assert.deepEqual(found.map((c) => c.label), ['lang']);
   });
 
   it('searches with no text or tables', async () => {
     ddb.on(ListTablesCommand).resolves({ TableNames: ['A'] });
     const driver = makeDriver();
-    assert.deepEqual((await driver.searchItems(ContextValue.TABLE, undefined as any)).map((t) => t.label), ['A']);
+    assert.deepEqual((await driver.searchItems(ContextValue.TABLE, undefined as never)).map((t) => t.label), ['A']);
     assert.deepEqual(await driver.searchItems(ContextValue.COLUMN, ''), []);
     assert.deepEqual(await driver.searchItems(ContextValue.FUNCTION, 'x'), []);
   });
@@ -140,9 +140,9 @@ describe('connection lifecycle', () => {
 
   it('forgets described tables on close', async () => {
     const driver = makeDriver();
-    await driver.describeTable({ label: 'Movies' } as any, {});
+    await driver.describeTable({ label: 'Movies' } as never, {});
     await driver.close();
-    await driver.describeTable({ label: 'Movies' } as any, {});
+    await driver.describeTable({ label: 'Movies' } as never, {});
     assert.equal(ddb.commandCalls(DescribeTableCommand).length, 2);
   });
 
@@ -165,7 +165,7 @@ describe('authentication', () => {
 
   it('passes the session token with access keys', async () => {
     const client = await makeDriver({ sessionToken: 'TOKEN' }).open();
-    assert.equal((await (client.config.credentials as any)()).sessionToken, 'TOKEN');
+    assert.equal((await resolveConfig(client, 'credentials')).sessionToken, 'TOKEN');
   });
 
   it('reads the named profile', async () => {
@@ -175,7 +175,7 @@ describe('authentication', () => {
     process.env.AWS_SHARED_CREDENTIALS_FILE = join(dir, 'credentials');
     process.env.AWS_CONFIG_FILE = join(dir, 'config');
     const client = await makeDriver({ authMethod: 'Profile', profile: 'dev' }).open();
-    assert.equal((await (client.config.credentials as any)()).accessKeyId, 'PROFILE_AK');
+    assert.equal((await resolveConfig(client, 'credentials')).accessKeyId, 'PROFILE_AK');
   });
 
   it('falls back to the "default" profile when none is named', async () => {
@@ -186,20 +186,20 @@ describe('authentication', () => {
     process.env.AWS_CONFIG_FILE = join(dir, 'config');
     delete process.env.AWS_PROFILE;
     const client = await makeDriver({ authMethod: 'Profile', profile: '' }).open();
-    assert.equal((await (client.config.credentials as any)()).accessKeyId, 'DEFAULT_AK');
+    assert.equal((await resolveConfig(client, 'credentials')).accessKeyId, 'DEFAULT_AK');
   });
 
   it('uses the default credential chain', async () => {
     process.env.AWS_ACCESS_KEY_ID = 'ENV_AK';
     process.env.AWS_SECRET_ACCESS_KEY = 'ENV_SK';
     const client = await makeDriver({ authMethod: 'Default credential chain', accessKeyId: undefined, secretAccessKey: undefined }).open();
-    assert.equal((await (client.config.credentials as any)()).accessKeyId, 'ENV_AK');
+    assert.equal((await resolveConfig(client, 'credentials')).accessKeyId, 'ENV_AK');
   });
 
   it('uses the region and AWS endpoint when no endpoint is set', async () => {
     const client = await makeDriver({ region: 'eu-west-1' }).open();
-    assert.equal(await (client.config.region as any)(), 'eu-west-1');
-    const ep = await (client.config as any).endpointProvider({ Region: 'eu-west-1' });
+    assert.equal(await resolveConfig<string>(client, 'region'), 'eu-west-1');
+    const ep = await (client.config as unknown as { endpointProvider: (p: object) => Promise<{ url: URL }> }).endpointProvider({ Region: 'eu-west-1' });
     assert.equal(ep.url.hostname, 'dynamodb.eu-west-1.amazonaws.com');
   });
 });

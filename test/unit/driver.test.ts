@@ -1,11 +1,11 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBClient, ExecuteStatementCommand, DescribeTableCommand, ListTablesCommand } from '@aws-sdk/client-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
-import { ContextValue } from '@sqltools/types';
+import { ContextValue, NSDatabase } from '@sqltools/types';
 import { splitStatements } from '../../src/ls/driver';
-import { makeDriver } from '../helpers';
+import { makeDriver, messageText, resolveConfig } from '../helpers';
 
 const ddb = mockClient(DynamoDBClient);
 
@@ -25,12 +25,12 @@ const moviesTable = {
   GlobalSecondaryIndexes: [{ IndexName: 'byGenre', KeySchema: [{ AttributeName: 'genre', KeyType: 'HASH' }] }],
 } as const;
 
-const items = (...rows: Record<string, any>[]) => rows.map((r) => marshall(r, { convertClassInstanceToMap: true }));
+const items = (...rows: Record<string, unknown>[]) => rows.map((r) => marshall(r, { convertClassInstanceToMap: true }));
 
 describe('query', () => {
   beforeEach(() => {
     ddb.reset();
-    ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({ Table: moviesTable as any });
+    ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({ Table: moviesTable as never });
   });
   afterEach(() => ddb.reset());
 
@@ -90,18 +90,18 @@ describe('query', () => {
     assert.equal(calls[0].args[0].input.Limit, 3);
     assert.equal(calls[1].args[0].input.NextToken, 't1');
     assert.equal(calls[1].args[0].input.Limit, 1);
-    assert.match(String((res.messages[0] as any).message), /limited to 3/);
+    assert.match(messageText(res.messages[0]), /limited to 3/);
   });
 
   it('runs each statement and reports a failing one as an error result', async () => {
     ddb.on(ExecuteStatementCommand, { Statement: 'SELECT * FROM "Movies"' }).resolves({ Items: [] });
     ddb.on(ExecuteStatementCommand, { Statement: 'SELECT * FROM "Nope"' }).rejects(new Error('Requested resource not found'));
-    const results = await makeDriver().query('SELECT * FROM "Movies"; SELECT * FROM "Nope";', { requestId: 'r1' } as any);
+    const results = await makeDriver().query('SELECT * FROM "Movies"; SELECT * FROM "Nope";', { requestId: 'r1' } as never);
 
     assert.equal(results.length, 2);
     assert.equal(results[0].error, undefined);
     assert.equal(results[1].error, true);
-    assert.match(String((results[1].messages[0] as any).message), /not found/);
+    assert.match(messageText(results[1].messages[0]), /not found/);
     assert.equal(results[1].requestId, 'r1');
     assert.equal(results[1].connId, 'test-conn');
   });
@@ -111,7 +111,7 @@ describe('explorer', () => {
   beforeEach(() => ddb.reset());
 
   it('shows a Tables group under the connection', async () => {
-    const children = await makeDriver().getChildrenForItem({ item: { type: ContextValue.CONNECTION } as any });
+    const children = await makeDriver().getChildrenForItem({ item: { type: ContextValue.CONNECTION } as never });
     assert.deepEqual(children.map((c) => [c.label, c.type, c.childType]), [['Tables', ContextValue.RESOURCE_GROUP, ContextValue.TABLE]]);
   });
 
@@ -119,14 +119,14 @@ describe('explorer', () => {
     ddb.on(ListTablesCommand)
       .resolvesOnce({ TableNames: ['A', 'B'], LastEvaluatedTableName: 'B' })
       .resolvesOnce({ TableNames: ['C'] });
-    const tables = await makeDriver().getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as any });
+    const tables = await makeDriver().getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as never });
     assert.deepEqual(tables.map((t) => t.label), ['A', 'B', 'C']);
     assert.ok(tables.every((t) => t.type === ContextValue.TABLE));
   });
 
   it('lists key and index attributes as columns', async () => {
-    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as any });
-    const cols: any[] = await makeDriver().getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as any });
+    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as never });
+    const cols = (await makeDriver().getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as never })) as NSDatabase.IColumn[];
     assert.deepEqual(
       cols.map((c) => [c.label, c.detail, c.isPk]),
       [['year', 'N HASH', true], ['title', 'S RANGE', true], ['genre', 'S index:byGenre', false]],
@@ -134,10 +134,10 @@ describe('explorer', () => {
   });
 
   it('describes a table once and reuses it', async () => {
-    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as any });
+    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as never });
     const driver = makeDriver();
-    await driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as any });
-    await driver.searchItems(ContextValue.COLUMN, 'ye', { tables: [{ label: 'Movies' }] });
+    await driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as never });
+    await driver.searchItems(ContextValue.COLUMN, 'ye', { tables: [{ label: 'Movies' } as NSDatabase.ITable] });
     assert.equal(ddb.commandCalls(DescribeTableCommand).length, 1);
   });
 
@@ -151,10 +151,10 @@ describe('explorer', () => {
 describe('connection', () => {
   it('uses the access keys and endpoint from the connection', async () => {
     const client = await makeDriver({ endpoint: 'http://localhost:8000', accessKeyId: 'AK', secretAccessKey: 'SK' }).open();
-    const creds = await (client.config.credentials as any)();
+    const creds = await resolveConfig(client, 'credentials');
     assert.equal(creds.accessKeyId, 'AK');
     assert.equal(creds.secretAccessKey, 'SK');
-    const endpoint = await (client.config.endpoint as any)();
+    const endpoint = await resolveConfig<{ hostname: string; port: number }>(client, 'endpoint');
     assert.equal(endpoint.hostname, 'localhost');
     assert.equal(endpoint.port, 8000);
   });

@@ -1,24 +1,37 @@
 {
   "name": "sqltools-dynamodb-driver",
-  "displayName": "SQLTools DynamoDB Driver",
-  "description": "DynamoDB driver for SQLTools (PartiQL)",
-  "version": "0.0.1",
+  "displayName": "DynamoDB for SQLTools",
+  "description": "Query Amazon DynamoDB with PartiQL and browse its tables in SQLTools.",
+  "version": "0.2.0",
   "publisher": "ant2012",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1F3A5F",
+    "theme": "dark"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ant2012/sqltools-dynamodb-driver.git"
+  },
+  "homepage": "https://github.com/ant2012/sqltools-dynamodb-driver#readme",
+  "bugs": {
+    "url": "https://github.com/ant2012/sqltools-dynamodb-driver/issues"
+  },
   "engines": {
     "vscode": "^1.80.0"
   },
   "categories": [
     "Programming Languages",
-    "Snippets",
-    "Formatters",
     "Other"
   ],
   "keywords": [
+    "sqltools",
     "sqltools-driver",
     "dynamodb",
     "partiql",
-    "aws"
+    "aws",
+    "database"
   ],
   "extensionDependencies": [
     "mtxr.sqltools"
@@ -27,38 +40,57 @@
     "onStartupFinished"
   ],
   "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "DynamoDB for SQLTools",
+      "properties": {
+        "sqltoolsDynamodb.errorReports": {
+          "type": "boolean",
+          "default": true,
+          "tags": [
+            "telemetry",
+            "usesOnlineServices"
+          ],
+          "markdownDescription": "Send a report to the extension's developer when DynamoDB for SQLTools fails unexpectedly. Reports never contain PartiQL, items or connection details. Also off when VS Code's `#telemetry.telemetryLevel#` is `off` or `crash`."
+        }
+      }
+    }
+  },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
-    "package": "npm run build && vsce package --no-dependencies",
+    "lint": "eslint .",
+    "test": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "test:coverage": "vitest run --coverage",
     "icons": "node scripts/make-icons.mjs",
     "seed:local": "node scripts/seed-local.mjs",
-    "dev:up": "docker compose -f dev/docker-compose.yml up -d",
+    "dev:up": "docker compose -f dev/docker-compose.yml up -d --wait",
     "dev:down": "docker compose -f dev/docker-compose.yml down",
-    "test": "node --import tsx --test \"test/unit/**/*.test.ts\"",
-    "test:integration": "node --import tsx --test \"test/integration/**/*.test.ts\"",
-    "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/**/*.test.ts\""
+    "package": "npm run build && mkdir -p dist && vsce package --no-dependencies --out dist/"
   },
   "devDependencies": {
     "@aws-sdk/lib-dynamodb": "^3.1194.0",
-    "@sqltools/base-driver": "latest",
-    "@sqltools/types": "latest",
-    "@types/node": "^20",
+    "@eslint/js": "^10.0.1",
+    "@sqltools/base-driver": "^0.2.4",
+    "@sqltools/types": "^0.2.1",
+    "@types/node": "^22.20.8",
     "@types/vscode": "^1.80.0",
-    "@vscode/vsce": "latest",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vscode/vsce": "^4.1.1",
     "aws-sdk-client-mock": "^4.1.0",
-    "esbuild": "latest",
-    "tsx": "^4.23.16",
-    "typescript": "^5"
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "ovsx": "^1.5.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3",
     "@aws-sdk/credential-providers": "^3",
     "@aws-sdk/util-dynamodb": "^3"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/ant2012/sqltools-dynamodb-driver"
   }
 }

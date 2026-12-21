@@ -1,0 +1,51 @@
+# Branching and releases
+
+The same process as `vscode-sqltools-mcp`.
+
+## Branches
+
+```mermaid
+gitGraph
+  commit id: "v0.2.0" tag: "v0.2.0"
+  branch feature/scan-paging
+  commit
+  commit
+  checkout main
+  merge feature/scan-paging
+  branch fix/binary-values
+  commit
+  checkout main
+  merge fix/binary-values
+  commit id: "v0.2.1" tag: "v0.2.1"
+```
+
+- **`main`** is the only long-lived branch. It must always build and pass CI.
+- **Feature branches** (`feature/<topic>`, `fix/<topic>`) are short-lived. Each one is merged into `main` through a pull request once CI passes. Pull requests are **squash-merged** (one commit per PR, titled after the PR), and GitHub deletes the branch automatically after the merge. The repository allows only squash merges.
+- There are no `dev` or `release` branches.
+- **Hotfix for an older version:** only when an older release needs a fix that can't wait for the next release from `main`. Cut `release/<major>.<minor>` from that version's tag, fix it there, tag a patch release, and cherry-pick the fix to `main`.
+
+## Versions
+
+- [Semantic versioning](https://semver.org).
+- VS Code's pre-release convention: an **even minor** (`0.2.x`, `0.4.x`) is a stable release, and an **odd minor** (`0.3.x`, `0.5.x`) is a pre-release, published with `--pre-release`. Users who opt into pre-releases in the Marketplace get the odd versions.
+
+## Releasing
+
+1. Make sure `main` is green.
+2. Bump the version in `package.json` (`npm version <version> --no-git-tag-version`), add its section to `CHANGELOG.md`, and merge that through a pull request.
+3. Tag the merge commit on `main` with `v<version>`, for example `v0.2.0`, and push the tag:
+
+   ```bash
+   git switch main && git pull && git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+4. The tag triggers the release workflow, which:
+   - checks that the tag matches `package.json`
+   - builds, type-checks, lints and runs the unit tests, and the integration tests against DynamoDB Local
+   - publishes the extension to the **VS Code Marketplace** (`vsce publish`) and to **Open VSX** (`ovsx publish`), adding `--pre-release` for odd minors
+   - creates a **GitHub Release** with the `.vsix` attached and the changelog section as notes
+
+The workflow is `.github/workflows/release.yml`. It needs no secrets: both registries accept the workflow's GitHub OIDC token.
+
+- **VS Code Marketplace:** trusted publishing, no token. The `ant2012` publisher has a policy (Manage → Trusted Publishing) for the repository `ant2012/sqltools-dynamodb-driver` and the workflow `release.yml`.
+- **Open VSX:** trusted publishing, no token. The extension `ant2012.sqltools-dynamodb-driver` has a trusted publisher (Settings → Trusted Publishers) for the repository `ant2012/sqltools-dynamodb-driver` and the workflow `release.yml`.

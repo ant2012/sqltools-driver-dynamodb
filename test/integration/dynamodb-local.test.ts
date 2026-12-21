@@ -1,5 +1,5 @@
 // Runs against DynamoDB Local: npm run dev:up && npm run test:integration
-import { describe, it, before, after } from 'node:test';
+import { describe, it, beforeAll, afterAll } from 'vitest';
 import assert from 'node:assert/strict';
 import { DynamoDBClient, CreateTableCommand, DeleteTableCommand, waitUntilTableExists } from '@aws-sdk/client-dynamodb';
 import { ContextValue } from '@sqltools/types';
@@ -11,7 +11,7 @@ const admin = new DynamoDBClient({ region: 'us-east-1', endpoint, credentials: {
 const driver = makeDriver({ endpoint });
 
 describe('DynamoDB Local', () => {
-  before(async () => {
+  beforeAll(async () => {
     await admin.send(new CreateTableCommand({
       TableName: table,
       AttributeDefinitions: [{ AttributeName: 'year', AttributeType: 'N' }, { AttributeName: 'title', AttributeType: 'S' }],
@@ -21,7 +21,7 @@ describe('DynamoDB Local', () => {
     await waitUntilTableExists({ client: admin, maxWaitTime: 30 }, { TableName: table });
   });
 
-  after(async () => {
+  afterAll(async () => {
     await driver.close();
     await admin.send(new DeleteTableCommand({ TableName: table }));
     admin.destroy();
@@ -60,9 +60,9 @@ describe('DynamoDB Local', () => {
   });
 
   it('shows the table and its keys in the explorer', async () => {
-    const tables = await driver.getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as any });
+    const tables = await driver.getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as never });
     assert.ok(tables.some((t) => t.label === table));
-    const cols = await driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: table } as any });
+    const cols = await driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: table } as never });
     assert.deepEqual(cols.map((c) => c.label), ['year', 'title']);
   });
 });
