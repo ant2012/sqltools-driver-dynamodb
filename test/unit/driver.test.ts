@@ -1,0 +1,176 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mockClient } from 'aws-sdk-client-mock';
+import { DynamoDBClient, ExecuteStatementCommand, DescribeTableCommand, ListTablesCommand } from '@aws-sdk/client-dynamodb';
+import { marshall } from '@aws-sdk/util-dynamodb';
+import { ContextValue } from '@sqltools/types';
+import { splitStatements } from '../../src/ls/driver';
+import { makeDriver } from '../helpers';
+
+const ddb = mockClient(DynamoDBClient);
+
+const moviesTable = {
+  TableName: 'Movies',
+  TableStatus: 'ACTIVE',
+  ItemCount: 3,
+  KeySchema: [
+    { AttributeName: 'title', KeyType: 'RANGE' },
+    { AttributeName: 'year', KeyType: 'HASH' },
+  ],
+  AttributeDefinitions: [
+    { AttributeName: 'year', AttributeType: 'N' },
+    { AttributeName: 'title', AttributeType: 'S' },
+    { AttributeName: 'genre', AttributeType: 'S' },
+  ],
+  GlobalSecondaryIndexes: [{ IndexName: 'byGenre', KeySchema: [{ AttributeName: 'genre', KeyType: 'HASH' }] }],
+} as const;
+
+const items = (...rows: Record<string, any>[]) => rows.map((r) => marshall(r, { convertClassInstanceToMap: true }));
+
+describe('query', () => {
+  beforeEach(() => {
+    ddb.reset();
+    ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({ Table: moviesTable as any });
+  });
+  afterEach(() => ddb.reset());
+
+  it('fills attributes an item lacks with null instead of leaving them undefined', async () => {
+    ddb.on(ExecuteStatementCommand).resolves({
+      Items: items({ year: 2010, title: 'Inception', info: { director: 'Nolan' } }, { year: 2014, title: 'Interstellar', rating: 8.7 }),
+    });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+
+    for (const row of res.results) {
+      assert.deepEqual(Object.keys(row).sort(), [...res.cols].sort());
+      for (const v of Object.values(row)) assert.notEqual(v, undefined);
+    }
+    assert.equal(res.results[0].rating, null);
+    assert.equal(res.results[1].info, null);
+  });
+
+  it('puts the partition key, then the sort key, first', async () => {
+    ddb.on(ExecuteStatementCommand).resolves({ Items: items({ rating: 8.8, title: 'Inception', info: 'x', year: 2010 }) });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies" WHERE "year" = 2010', {});
+    assert.deepEqual(res.cols, ['year', 'title', 'rating', 'info']);
+  });
+
+  it('accepts an unquoted table name', async () => {
+    ddb.on(ExecuteStatementCommand).resolves({ Items: items({ title: 'Inception', year: 2010 }) });
+    const [res] = await makeDriver().query('select * from Movies', {});
+    assert.deepEqual(res.cols, ['year', 'title']);
+  });
+
+  it('still returns results when the table cannot be described', async () => {
+    ddb.on(DescribeTableCommand).rejects(new Error('AccessDenied'));
+    ddb.on(ExecuteStatementCommand).resolves({ Items: items({ b: 1, a: 2 }) });
+    const [res] = await makeDriver().query('SELECT * FROM "Other"', {});
+    assert.equal(res.error, undefined);
+    assert.deepEqual(res.cols, ['b', 'a']);
+  });
+
+  it('shows maps, lists and sets as JSON', async () => {
+    ddb.on(ExecuteStatementCommand).resolves({
+      Items: items({ year: 1, title: 't', info: { d: 'x' }, genres: ['A', 'B'], tags: new Set(['s']) }),
+    });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+    assert.equal(res.results[0].info, '{"d":"x"}');
+    assert.equal(res.results[0].genres, '["A","B"]');
+    assert.equal(res.results[0].tags, '["s"]');
+  });
+
+  it('follows NextToken and stops at the connection item limit', async () => {
+    ddb.on(ExecuteStatementCommand)
+      .resolvesOnce({ Items: items({ year: 1, title: 'a' }, { year: 2, title: 'b' }), NextToken: 't1' })
+      .resolvesOnce({ Items: items({ year: 3, title: 'c' }), NextToken: 't2' });
+    const [res] = await makeDriver({ pageLimit: 3 }).query('SELECT * FROM "Movies"', {});
+
+    assert.equal(res.results.length, 3);
+    const calls = ddb.commandCalls(ExecuteStatementCommand);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].args[0].input.Limit, 3);
+    assert.equal(calls[1].args[0].input.NextToken, 't1');
+    assert.equal(calls[1].args[0].input.Limit, 1);
+    assert.match(String((res.messages[0] as any).message), /limited to 3/);
+  });
+
+  it('runs each statement and reports a failing one as an error result', async () => {
+    ddb.on(ExecuteStatementCommand, { Statement: 'SELECT * FROM "Movies"' }).resolves({ Items: [] });
+    ddb.on(ExecuteStatementCommand, { Statement: 'SELECT * FROM "Nope"' }).rejects(new Error('Requested resource not found'));
+    const results = await makeDriver().query('SELECT * FROM "Movies"; SELECT * FROM "Nope";', { requestId: 'r1' } as any);
+
+    assert.equal(results.length, 2);
+    assert.equal(results[0].error, undefined);
+    assert.equal(results[1].error, true);
+    assert.match(String((results[1].messages[0] as any).message), /not found/);
+    assert.equal(results[1].requestId, 'r1');
+    assert.equal(results[1].connId, 'test-conn');
+  });
+});
+
+describe('explorer', () => {
+  beforeEach(() => ddb.reset());
+
+  it('shows a Tables group under the connection', async () => {
+    const children = await makeDriver().getChildrenForItem({ item: { type: ContextValue.CONNECTION } as any });
+    assert.deepEqual(children.map((c) => [c.label, c.type, c.childType]), [['Tables', ContextValue.RESOURCE_GROUP, ContextValue.TABLE]]);
+  });
+
+  it('lists every table across ListTables pages', async () => {
+    ddb.on(ListTablesCommand)
+      .resolvesOnce({ TableNames: ['A', 'B'], LastEvaluatedTableName: 'B' })
+      .resolvesOnce({ TableNames: ['C'] });
+    const tables = await makeDriver().getChildrenForItem({ item: { type: ContextValue.RESOURCE_GROUP } as any });
+    assert.deepEqual(tables.map((t) => t.label), ['A', 'B', 'C']);
+    assert.ok(tables.every((t) => t.type === ContextValue.TABLE));
+  });
+
+  it('lists key and index attributes as columns', async () => {
+    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as any });
+    const cols: any[] = await makeDriver().getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as any });
+    assert.deepEqual(
+      cols.map((c) => [c.label, c.detail, c.isPk]),
+      [['year', 'N HASH', true], ['title', 'S RANGE', true], ['genre', 'S index:byGenre', false]],
+    );
+  });
+
+  it('describes a table once and reuses it', async () => {
+    ddb.on(DescribeTableCommand).resolves({ Table: moviesTable as any });
+    const driver = makeDriver();
+    await driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as any });
+    await driver.searchItems(ContextValue.COLUMN, 'ye', { tables: [{ label: 'Movies' }] });
+    assert.equal(ddb.commandCalls(DescribeTableCommand).length, 1);
+  });
+
+  it('searches tables by name, ignoring case', async () => {
+    ddb.on(ListTablesCommand).resolves({ TableNames: ['Movies', 'Users'] });
+    const found = await makeDriver().searchItems(ContextValue.TABLE, 'mov');
+    assert.deepEqual(found.map((t) => t.label), ['Movies']);
+  });
+});
+
+describe('connection', () => {
+  it('uses the access keys and endpoint from the connection', async () => {
+    const client = await makeDriver({ endpoint: 'http://localhost:8000', accessKeyId: 'AK', secretAccessKey: 'SK' }).open();
+    const creds = await (client.config.credentials as any)();
+    assert.equal(creds.accessKeyId, 'AK');
+    assert.equal(creds.secretAccessKey, 'SK');
+    const endpoint = await (client.config.endpoint as any)();
+    assert.equal(endpoint.hostname, 'localhost');
+    assert.equal(endpoint.port, 8000);
+  });
+
+  it('testConnection fails when DynamoDB is unreachable or denies access', async () => {
+    ddb.reset();
+    ddb.on(ListTablesCommand).rejects(new Error('UnrecognizedClientException'));
+    await assert.rejects(makeDriver().testConnection(), /UnrecognizedClientException/);
+  });
+});
+
+describe('splitStatements', () => {
+  it('splits on semicolons outside quotes and drops empty statements', () => {
+    assert.deepEqual(splitStatements(`SELECT * FROM "a;b" WHERE x = 'c;d';\n\n;SELECT 1;`), [
+      `SELECT * FROM "a;b" WHERE x = 'c;d'`,
+      'SELECT 1',
+    ]);
+  });
+});

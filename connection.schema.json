@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "region": { "title": "Region", "type": "string", "default": "us-east-1" },
+    "endpoint": { "title": "Endpoint (optional, e.g. http://localhost:8000 for DynamoDB Local)", "type": "string" },
+    "authMethod": {
+      "title": "Authentication",
+      "type": "string",
+      "enum": ["Default credential chain", "Profile", "Access key"],
+      "default": "Default credential chain"
+    },
+    "pageLimit": { "title": "Max items per query", "type": "integer", "default": 100, "minimum": 1 }
+  },
+  "required": ["region", "authMethod"],
+  "dependencies": {
+    "authMethod": {
+      "oneOf": [
+        { "properties": { "authMethod": { "enum": ["Default credential chain"] } } },
+        {
+          "properties": {
+            "authMethod": { "enum": ["Profile"] },
+            "profile": { "title": "AWS profile", "type": "string", "default": "default" }
+          },
+          "required": ["profile"]
+        },
+        {
+          "properties": {
+            "authMethod": { "enum": ["Access key"] },
+            "accessKeyId": { "title": "Access key ID", "type": "string" },
+            "secretAccessKey": { "title": "Secret access key", "type": "string" },
+            "sessionToken": { "title": "Session token (optional)", "type": "string" }
+          },
+          "required": ["accessKeyId", "secretAccessKey"]
+        }
+      ]
+    }
+  }
+}

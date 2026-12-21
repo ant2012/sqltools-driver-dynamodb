@@ -1,0 +1,11 @@
+src
+node_modules
+**/*.map
+tsconfig.json
+esbuild.mjs
+scripts
+dev
+test
+.github
+.vscode
+.gitignore

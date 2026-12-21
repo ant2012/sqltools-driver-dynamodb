@@ -1,0 +1,64 @@
+{
+  "name": "sqltools-dynamodb-driver",
+  "displayName": "SQLTools DynamoDB Driver",
+  "description": "DynamoDB driver for SQLTools (PartiQL)",
+  "version": "0.0.1",
+  "publisher": "ant2012",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters",
+    "Other"
+  ],
+  "keywords": [
+    "sqltools-driver",
+    "dynamodb",
+    "partiql",
+    "aws"
+  ],
+  "extensionDependencies": [
+    "mtxr.sqltools"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "package": "npm run build && vsce package --no-dependencies",
+    "icons": "node scripts/make-icons.mjs",
+    "seed:local": "node scripts/seed-local.mjs",
+    "dev:up": "docker compose -f dev/docker-compose.yml up -d",
+    "dev:down": "docker compose -f dev/docker-compose.yml down",
+    "test": "node --import tsx --test \"test/unit/**/*.test.ts\"",
+    "test:integration": "node --import tsx --test \"test/integration/**/*.test.ts\"",
+    "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@aws-sdk/lib-dynamodb": "^3.1194.0",
+    "@sqltools/base-driver": "latest",
+    "@sqltools/types": "latest",
+    "@types/node": "^20",
+    "@types/vscode": "^1.80.0",
+    "@vscode/vsce": "latest",
+    "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "latest",
+    "tsx": "^4.23.16",
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3",
+    "@aws-sdk/credential-providers": "^3",
+    "@aws-sdk/util-dynamodb": "^3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ant2012/sqltools-dynamodb-driver"
+  }
+}
