@@ -1,5 +1,5 @@
 // Checks that the files SQLTools and VS Code read agree with each other and with the code.
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,10 +10,14 @@ const pkg = json('package.json');
 const schema = json('connection.schema.json');
 const ui = json('ui.schema.json');
 
-const authOptions = schema.dependencies.authMethod.oneOf;
+interface AuthOption {
+  properties: { authMethod: { enum: string[] } } & Record<string, unknown>;
+  required?: string[];
+}
+const authOptions: AuthOption[] = schema.dependencies.authMethod.oneOf;
 const allFields = new Set([
   ...Object.keys(schema.properties),
-  ...authOptions.flatMap((o: any) => Object.keys(o.properties)),
+  ...authOptions.flatMap((o: AuthOption) => Object.keys(o.properties)),
 ]);
 
 describe('package.json', () => {
@@ -32,7 +36,7 @@ describe('package.json', () => {
 
 describe('connection form', () => {
   it('has a branch for every authentication method', () => {
-    const branches = authOptions.map((o: any) => o.properties.authMethod.enum[0]).sort();
+    const branches = authOptions.map((o: AuthOption) => o.properties.authMethod.enum[0]).sort();
     assert.deepEqual(branches, [...schema.properties.authMethod.enum].sort());
   });
 
@@ -48,8 +52,8 @@ describe('connection form', () => {
   });
 
   it('requires credentials for the access key method', () => {
-    const accessKey = authOptions.find((o: any) => o.properties.authMethod.enum[0] === 'Access key');
-    assert.deepEqual(accessKey.required.sort(), ['accessKeyId', 'secretAccessKey']);
+    const accessKey = authOptions.find((o: AuthOption) => o.properties.authMethod.enum[0] === 'Access key');
+    assert.deepEqual(accessKey?.required?.sort(), ['accessKeyId', 'secretAccessKey']);
   });
 
   it('masks secrets', () => {

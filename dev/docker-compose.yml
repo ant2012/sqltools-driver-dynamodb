@@ -1,4 +1,4 @@
-# DynamoDB Local for trying the driver: npm run dev:up
+# DynamoDB Local for development and the integration tests: npm run dev:up
 name: sqltools-dynamodb-driver-dev
 
 services:
@@ -6,4 +6,9 @@ services:
     image: amazon/dynamodb-local:latest
     command: -jar DynamoDBLocal.jar -sharedDb -inMemory
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8000"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

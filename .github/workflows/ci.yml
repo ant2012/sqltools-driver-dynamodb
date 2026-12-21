@@ -2,44 +2,54 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  build:
+    name: Build, lint, test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-
-    services:
-      dynamodb:
-        image: amazon/dynamodb-local:latest
-        ports:
-          - 8000:8000
-
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
 
-      - uses: actions/setup-node@v5
+  integration:
+    name: DynamoDB Local
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-
+      - name: Start DynamoDB Local
+        run: npm run dev:up
       - run: npm ci
-      - run: npm run typecheck
       - run: npm run build
-      - run: npm test
-
-      - name: Wait for DynamoDB Local
-        run: |
-          for _ in $(seq 1 30); do
-            curl -s -o /dev/null http://localhost:8000 && exit 0
-            sleep 1
-          done
-          echo "DynamoDB Local did not start" >&2
-          exit 1
-
-      - run: npm run test:integration
-        env:
-          DYNAMODB_ENDPOINT: http://localhost:8000
-
-      - name: Package
-        run: npx vsce package --no-dependencies
+      - name: Integration tests against DynamoDB Local
+        run: npm run test:integration
+      - name: Package .vsix
+        run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: dist/*.vsix

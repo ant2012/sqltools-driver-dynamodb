@@ -1,0 +1,64 @@
+name: Release
+
+# Runs when a version tag (v0.2.0) is pushed. See docs/releasing.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # the GitHub Release
+  id-token: write # trusted publishing to the Marketplace and Open VSX
+
+concurrency: release
+
+jobs:
+  release:
+    name: Test and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          v=$(node -p "require('./package.json').version")
+          if [ "$v" != "$version" ]; then echo "::error::package.json is $v, tag is $GITHUB_REF_NAME"; exit 1; fi
+          if ! grep -qx "## $version" CHANGELOG.md; then echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; fi
+          minor=$(echo "$version" | cut -d. -f2)
+          # Odd minor versions are pre-releases (docs/releasing.md).
+          if [ $((minor % 2)) -eq 1 ]; then pre=true; else pre=false; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+
+      - name: Start DynamoDB Local
+        run: npm run dev:up
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:integration
+
+      - name: Package .vsix
+        run: npm run package -- ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+
+      - name: Publish to the VS Code Marketplace
+        # Trusted publishing: the Marketplace accepts this workflow's GitHub OIDC token (no PAT).
+        run: npx vsce publish --oidc --packagePath dist/sqltools-dynamodb-driver-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+
+      - name: Publish to Open VSX
+        # Trusted publishing: Open VSX accepts this workflow's OIDC token (no access token).
+        run: npx ovsx publish --trusted-publishing dist/sqltools-dynamodb-driver-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+
+      - name: GitHub Release
+        run: |
+          # The changelog section for this version, without its heading.
+          awk -v v="## ${{ steps.version.outputs.version }}" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.vsix --title "$GITHUB_REF_NAME" --notes-file notes.md ${{ steps.version.outputs.pre == 'true' && '--prerelease' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}

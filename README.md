@@ -1,51 +1,85 @@
-# SQLTools DynamoDB Driver
+# DynamoDB for SQLTools
 
-DynamoDB driver for [SQLTools](https://vscode-sqltools.mteixeira.dev/). Queries run as [PartiQL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ql-reference.html).
+Query Amazon DynamoDB with [PartiQL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ql-reference.html) and browse its tables in [SQLTools](https://marketplace.visualstudio.com/items?itemName=mtxr.sqltools).
+
+Not affiliated with SQLTools or Amazon Web Services.
 
 ## Features
 
-- Connect with the default AWS credential chain, a named profile, or access keys
-- Custom endpoint for DynamoDB Local
-- Explorer lists tables and their key and index attributes
-- Run PartiQL statements (`SELECT`, `INSERT`, `UPDATE`, `DELETE`); several statements separated by `;`
-- Nested maps, lists and sets show as JSON in the results grid
-- Results are capped by the connection's "Max items per query" (default 100)
+- **Connect** with the default AWS credential chain (environment, `~/.aws`, SSO, instance roles), a named profile, or access keys. Set an endpoint to use [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html).
+- **Run PartiQL:** `SELECT`, `INSERT`, `UPDATE` and `DELETE`, several at once separated by `;`. Each query returns at most the connection's item limit (100 by default).
+- **Readable results:** the table's partition and sort keys come first, nested maps, lists and sets show as JSON, and attributes an item doesn't have are empty.
+- **Explorer:** tables with their key and index attributes, Show Records and Describe Table.
 
-## Develop
+## Getting started
+
+1. Install this extension. VS Code installs SQLTools with it.
+2. In the SQLTools sidebar, choose **Add New Connection** → **DynamoDB**.
+3. Enter the AWS region, pick how to sign in, and save.
+4. Open a new SQL file on the connection and run, for example:
+
+   ```sql
+   SELECT * FROM "Movies" WHERE "year" = 2010;
+   ```
+
+Table and attribute names are quoted with double quotes, strings with single quotes.
+
+## Error reports
+
+When the extension fails unexpectedly, it sends an error report to the author's [Sentry](https://sentry.io) project, so problems get fixed even when nobody files an issue.
+
+- **Sent:** the error type, its message with personal details removed, the stack trace, where it failed, and the versions of the extension, SQLTools, VS Code and the OS. Like any web service, Sentry sees the address the report comes from: it doesn't store it, but keeps the country and city it looks up from it.
+- **Never sent:** PartiQL, items, table names, connection settings, profile names, access keys, file paths or IP addresses. Every value in the connection's settings is removed from the message, and so are quoted text, emails, URLs, addresses and paths.
+- **Not reported:** expected outcomes, such as an error DynamoDB returned (access denied, missing table, invalid PartiQL), missing credentials or an unreachable endpoint.
+- At most 20 reports per VS Code session, each distinct error once.
+
+Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` turns them off. To turn off only this extension's reports, set `sqltoolsDynamodb.errorReports` to `false`. Details: [docs/error-reports.md](docs/error-reports.md).
+
+## Development
+
+Needs Node 22 or later and Docker.
 
 ```bash
 npm install
 npm run build
 ```
 
-Open the folder in VS Code and press F5 (needs the SQLTools extension installed).
+Open the folder in VS Code and press F5 to start an Extension Development Host with the driver loaded.
 
-## Test
+Local DynamoDB with sample data:
 
 ```bash
+npm run dev:up        # DynamoDB Local on :8000, from dev/docker-compose.yml
+npm run seed:local    # sample "Movies" table
+npm run dev:down      # stop it; the data is in memory and goes with it
+```
+
+Connect with endpoint `http://localhost:8000`, sign-in **Access key**, and any key, for example `local` / `local`.
+
+### Test
+
+```bash
+npm run lint
 npm test                   # unit tests, no Docker needed
-npm run dev:up             # DynamoDB Local for the integration tests
-npm run test:integration
+npm run test:integration   # against DynamoDB Local (npm run dev:up first)
 npm run test:coverage      # both, with a coverage report
 ```
 
-- [test/unit/driver.test.ts](test/unit/driver.test.ts) covers queries, the shape of the results grid, and the explorer, using a fake DynamoDB client
-- [test/unit/driver-lifecycle.test.ts](test/unit/driver-lifecycle.test.ts) covers table actions, value types, sign-in methods, and opening and closing the connection
-- [test/unit/extension.test.ts](test/unit/extension.test.ts) covers how the extension registers with SQLTools
-- [test/unit/manifest.test.ts](test/unit/manifest.test.ts) checks that `package.json` and the connection form schemas match the driver
-- [test/integration/](test/integration/) runs the driver against DynamoDB Local (set `DYNAMODB_ENDPOINT` to use another endpoint)
+Unit tests use a fake DynamoDB client and a stand-in for the `vscode` module. `DYNAMODB_ENDPOINT` points the integration tests at another endpoint.
 
-Package a `.vsix`:
+### Install your build in VS Code
 
 ```bash
 npm run package
+code --install-extension dist/sqltools-dynamodb-driver-0.2.0.vsix
 ```
 
-Try it against DynamoDB Local:
+If `code` isn't on your PATH, run **Shell Command: Install 'code' command in PATH** from the Command Palette, or use **Extensions → … → Install from VSIX…**.
 
-```bash
-npm run dev:up        # DynamoDB Local on :8000 (stop with npm run dev:down)
-npm run seed:local    # sample "Movies" table
-```
+### Releases
 
-Then add a SQLTools connection with driver DynamoDB, endpoint `http://localhost:8000`, auth "Access key" with any dummy values.
+Tagging `v<version>` on `main` publishes to the VS Code Marketplace and Open VSX and creates a GitHub Release. See [docs/releasing.md](docs/releasing.md).
+
+## License
+
+[MIT](LICENSE)

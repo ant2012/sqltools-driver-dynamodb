@@ -11,6 +11,7 @@ import {
 import { fromIni } from '@aws-sdk/credential-providers';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { randomUUID } from 'crypto';
+import { reportError } from './report';
 
 interface DriverOptions {
   region: string;
@@ -25,6 +26,8 @@ interface DriverOptions {
 
 const DEFAULT_PAGE_LIMIT = 100;
 
+type Row = Record<string, unknown>;
+
 export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, DriverOptions> implements IConnectionDriver {
   // DynamoDB has no SQL catalog, so the generic query builders are unused:
   // showRecords, describeTable and the explorer are implemented directly below.
@@ -33,6 +36,10 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   private tableCache = new Map<string, TableDescription>();
 
   public async open() {
+    return this.guard('open', () => this.connect());
+  }
+
+  private async connect() {
     if (this.connection) return this.connection;
 
     const c = this.credentials as unknown as DriverOptions;
@@ -55,13 +62,15 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   public async close() {
     if (!this.connection) return;
     (await this.connection).destroy();
-    this.connection = null as any;
+    this.connection = undefined as unknown as Promise<DynamoDBClient>;
     this.tableCache.clear();
   }
 
   public async testConnection() {
-    const client = await this.open();
-    await client.send(new ListTablesCommand({ Limit: 1 }));
+    await this.guard('testConnection', async () => {
+      const client = await this.connect();
+      await client.send(new ListTablesCommand({ Limit: 1 }));
+    });
   }
 
   public query: (typeof AbstractDriver)['prototype']['query'] = async (queries, opt = {}) => {
@@ -72,7 +81,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
     for (const statement of statements) {
       try {
-        const items: Record<string, any>[] = [];
+        const items: Row[] = [];
         let nextToken: string | undefined;
         do {
           const res = await client.send(
@@ -84,15 +93,17 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
         const messages = [this.prepareMessage(`${items.length} item(s)${nextToken ? ` (limited to ${limit})` : ''}`)];
         results.push(this.result(statement, opt, items, messages, await this.keyColumns(statement)));
-      } catch (err: any) {
+      } catch (err) {
+        reportError(err, 'query', this.credentials);
         results.push({
-          ...this.result(statement, opt, [], [this.prepareMessage(err.message || String(err))]),
+          ...this.result(statement, opt, [], [this.prepareMessage(err instanceof Error ? err.message : String(err))]),
           error: true,
-          rawError: err,
+          rawError: err instanceof Error ? err : new Error(String(err)),
         });
       }
     }
-    return results as any;
+    // The base class types results by the query's expected row type; ours are untyped rows.
+    return results as never;
   };
 
   public async showRecords(table: NSDatabase.ITable, opt: IQueryOptions & { limit: number; page?: number }) {
@@ -100,41 +111,61 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   }
 
   public async describeTable(table: NSDatabase.ITable, opt: IQueryOptions) {
-    const desc = await this.describe(table.label);
-    const rows = (desc.AttributeDefinitions || []).map((a) => ({
-      attribute: a.AttributeName,
-      type: a.AttributeType,
-      key: keyRole(desc, a.AttributeName!),
-    }));
-    return [this.result(`DESCRIBE "${table.label}"`, opt, rows, [this.prepareMessage(`Status: ${desc.TableStatus}, items: ${desc.ItemCount}`)])];
+    return this.guard('describeTable', async () => {
+      const desc = await this.describe(table.label);
+      const rows = (desc.AttributeDefinitions || []).map((a) => ({
+        attribute: a.AttributeName,
+        type: a.AttributeType,
+        key: keyRole(desc, a.AttributeName!),
+      }));
+      const status = this.prepareMessage(`Status: ${desc.TableStatus}, items: ${desc.ItemCount}`);
+      return [this.result(`DESCRIBE "${table.label}"`, opt, rows, [status])];
+    });
   }
 
-  public async getChildrenForItem({ item, parent }: { item: NSDatabase.SearchableItem; parent?: NSDatabase.SearchableItem }) {
-    switch (item.type) {
-      case ContextValue.CONNECTION:
-      case ContextValue.CONNECTED_CONNECTION:
-        return [
-          { label: 'Tables', type: ContextValue.RESOURCE_GROUP, iconId: 'folder', childType: ContextValue.TABLE },
-        ] as MConnectionExplorer.IChildItem[];
-      case ContextValue.RESOURCE_GROUP:
-        return this.listTables();
-      case ContextValue.TABLE:
-        return this.listColumns(item.label);
-    }
-    return [];
+  public async getChildrenForItem({ item }: { item: NSDatabase.SearchableItem; parent?: NSDatabase.SearchableItem }) {
+    return this.guard('getChildrenForItem', async (): Promise<MConnectionExplorer.IChildItem[]> => {
+      switch (item.type) {
+        case ContextValue.CONNECTION:
+        case ContextValue.CONNECTED_CONNECTION:
+          return [
+            { label: 'Tables', type: ContextValue.RESOURCE_GROUP, iconId: 'folder', childType: ContextValue.TABLE, schema: '', database: '' },
+          ];
+        case ContextValue.RESOURCE_GROUP:
+          return this.listTables();
+        case ContextValue.TABLE:
+          return this.listColumns(item.label);
+      }
+      return [];
+    });
   }
 
-  public async searchItems(itemType: ContextValue, search: string, extra: any = {}): Promise<NSDatabase.SearchableItem[]> {
-    const s = (search || '').toLowerCase();
-    if (itemType === ContextValue.TABLE) {
-      return (await this.listTables()).filter((t) => t.label.toLowerCase().includes(s));
+  public async searchItems(
+    itemType: ContextValue,
+    search: string,
+    extra: { tables?: NSDatabase.ITable[] } = {},
+  ): Promise<NSDatabase.SearchableItem[]> {
+    return this.guard('searchItems', async () => {
+      const s = (search || '').toLowerCase();
+      if (itemType === ContextValue.TABLE) {
+        return (await this.listTables()).filter((t) => t.label.toLowerCase().includes(s));
+      }
+      if (itemType === ContextValue.COLUMN) {
+        const cols = await Promise.all((extra.tables || []).map((t) => this.listColumns(t.label)));
+        return cols.flat().filter((c) => c.label.toLowerCase().includes(s));
+      }
+      return [];
+    });
+  }
+
+  /** Runs a call from SQLTools, reporting an unexpected failure before passing it on. */
+  private async guard<T>(where: string, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      reportError(err, where, this.credentials);
+      throw err;
     }
-    if (itemType === ContextValue.COLUMN) {
-      const tables: NSDatabase.ITable[] = extra.tables || [];
-      const cols = await Promise.all(tables.map((t) => this.listColumns(t.label)));
-      return cols.flat().filter((c) => c.label.toLowerCase().includes(s));
-    }
-    return [];
   }
 
   public async getStaticCompletions() {
@@ -142,7 +173,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   }
 
   private async listTables(): Promise<NSDatabase.ITable[]> {
-    const client = await this.open();
+    const client = await this.connect();
     const names: string[] = [];
     let start: string | undefined;
     do {
@@ -186,7 +217,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   private async describe(tableName: string) {
     let desc = this.tableCache.get(tableName);
     if (!desc) {
-      const client = await this.open();
+      const client = await this.connect();
       desc = (await client.send(new DescribeTableCommand({ TableName: tableName }))).Table!;
       this.tableCache.set(tableName, desc);
     }
@@ -208,7 +239,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   private result(
     query: string,
     opt: IQueryOptions,
-    items: Record<string, any>[],
+    items: Row[],
     messages: NSDatabase.IResult['messages'],
     leadingCols: string[] = [],
   ): NSDatabase.IResult {
@@ -239,8 +270,8 @@ function keyRole(desc: TableDescription, attr: string): string {
 }
 
 // Nested maps, lists and sets are shown as JSON in the results grid.
-function flatten(item: Record<string, any>) {
-  const out: Record<string, any> = {};
+function flatten(item: Row): Row {
+  const out: Row = {};
   for (const [k, v] of Object.entries(item)) {
     if (v instanceof Set) out[k] = JSON.stringify([...v]);
     else if (v !== null && typeof v === 'object' && !(v instanceof Uint8Array)) out[k] = JSON.stringify(v);
