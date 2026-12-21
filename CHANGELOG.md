@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- New connection icons in SQLTools: the orange cylinder from the Marketplace icon, with a green dot when connected, replacing the blue placeholder circles.
+
 ## 0.2.1
 
 First public release.
