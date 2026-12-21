@@ -1,5 +1,5 @@
 {
-  "name": "sqltools-dynamodb-driver",
+  "name": "sqltools-driver-dynamodb",
   "displayName": "DynamoDB for SQLTools",
   "description": "Query Amazon DynamoDB with PartiQL and browse its tables in SQLTools.",
   "version": "0.2.0",
@@ -12,11 +12,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ant2012/sqltools-dynamodb-driver.git"
+    "url": "https://github.com/ant2012/sqltools-driver-dynamodb.git"
   },
-  "homepage": "https://github.com/ant2012/sqltools-dynamodb-driver#readme",
+  "homepage": "https://github.com/ant2012/sqltools-driver-dynamodb#readme",
   "bugs": {
-    "url": "https://github.com/ant2012/sqltools-dynamodb-driver/issues"
+    "url": "https://github.com/ant2012/sqltools-driver-dynamodb/issues"
   },
   "engines": {
     "vscode": "^1.80.0"

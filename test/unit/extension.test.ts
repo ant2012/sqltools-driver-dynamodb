@@ -14,7 +14,7 @@ vi.mock('../../src/error-reports', async (importOriginal) => ({
 const SENTRY_URL = 'https://sentry.test/api/1/envelope/?sentry_key=k&sentry_version=7';
 import { reportError, setReportSink } from '../../src/ls/report';
 
-const EXTENSION_ID = 'ant2012.sqltools-dynamodb-driver';
+const EXTENSION_ID = 'ant2012.sqltools-driver-dynamodb';
 
 function makeContext(mode: number = vscode.ExtensionMode.Production) {
   return {
@@ -138,7 +138,7 @@ describe('error reports from the language server', () => {
     const [url, init] = fetch.mock.calls[0] as unknown as [string, { body: string }];
     assert.equal(url, SENTRY_URL);
     const event = JSON.parse(init.body.split('\n')[2]);
-    assert.equal(event.release, 'sqltools-dynamodb-driver@0.2.0');
+    assert.equal(event.release, 'sqltools-driver-dynamodb@0.2.0');
     assert.deepEqual(event.tags, { where: 'query', vscode: '1.150.0', sqltools: '0.28.6' });
     assert.equal(event.exception.values[0].type, 'TypeError');
     assert.equal(event.exception.values[0].value, 'x is undefined');

@@ -58,8 +58,8 @@ describe('parseStack', () => {
   it('reads V8 frames, oldest first, with base file names and in-app marked', () => {
     const stack = [
       'Error: boom',
-      '    at DynamoDBDriver.listTables (/Users/ann/.vscode/extensions/ant2012.sqltools-dynamodb-driver-0.2.0/out/ls/plugin.js:120:11)',
-      '    at async DynamoDBDriver.guard (/Users/ann/projects/sqltools-dynamodb-driver/src/ls/driver.ts:300:5)',
+      '    at DynamoDBDriver.listTables (/Users/ann/.vscode/extensions/ant2012.sqltools-driver-dynamodb-0.2.0/out/ls/plugin.js:120:11)',
+      '    at async DynamoDBDriver.guard (/Users/ann/projects/sqltools-driver-dynamodb/src/ls/driver.ts:300:5)',
       '    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)',
     ].join('\n');
     expect(parseStack(stack)).toEqual([
@@ -77,7 +77,7 @@ describe('toEvent and toEnvelope', () => {
     expect(event).toMatchObject({
       platform: 'node',
       level: 'error',
-      release: 'sqltools-dynamodb-driver@0.2.2',
+      release: 'sqltools-driver-dynamodb@0.2.2',
       user: { ip_address: null },
       tags: { where: 'query', vscode: '1.151.1', sqltools: '0.28.6' },
       contexts: { os: { name: 'darwin 25.0.0' } },
