@@ -1,5 +1,5 @@
 # DynamoDB Local for development and the integration tests: npm run dev:up
-name: sqltools-dynamodb-driver-dev
+name: sqltools-driver-dynamodb-dev
 
 services:
   dynamodb:

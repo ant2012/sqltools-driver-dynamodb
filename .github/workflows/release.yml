@@ -50,12 +50,12 @@ jobs:
       - name: Publish to the VS Code Marketplace
         # Trusted publishing: the Marketplace accepts this workflow's GitHub OIDC token (no PAT).
         # --skip-duplicate lets a release that failed in a later step run again.
-        run: npx vsce publish --oidc --skip-duplicate --packagePath dist/sqltools-dynamodb-driver-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+        run: npx vsce publish --oidc --skip-duplicate --packagePath dist/sqltools-driver-dynamodb-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
 
       - name: Publish to Open VSX
         # Trusted publishing: Open VSX accepts this workflow's OIDC token (no access token).
         # --skip-duplicate: a new extension's first version is published by hand (docs/releasing.md).
-        run: npx ovsx publish --trusted-publishing --skip-duplicate dist/sqltools-dynamodb-driver-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
+        run: npx ovsx publish --trusted-publishing --skip-duplicate dist/sqltools-driver-dynamodb-${{ steps.version.outputs.version }}.vsix ${{ steps.version.outputs.pre == 'true' && '--pre-release' || '' }}
 
       - name: GitHub Release
         run: |

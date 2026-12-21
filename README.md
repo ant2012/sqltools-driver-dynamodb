@@ -71,7 +71,7 @@ Unit tests use a fake DynamoDB client and a stand-in for the `vscode` module. `D
 
 ```bash
 npm run package
-code --install-extension dist/sqltools-dynamodb-driver-0.2.0.vsix
+code --install-extension dist/sqltools-driver-dynamodb-0.2.0.vsix
 ```
 
 If `code` isn't on your PATH, run **Shell Command: Install 'code' command in PATH** from the Command Palette, or use **Extensions → … → Install from VSIX…**.

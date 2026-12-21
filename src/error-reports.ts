@@ -13,7 +13,7 @@
 import * as crypto from 'node:crypto';
 
 /**
- * The project's DSN (Sentry project `sqltools-dynamodb-driver`). It only lets clients send events,
+ * The project's DSN (Sentry project `sqltools-driver-dynamodb`). It only lets clients send events,
  * so it ships in the extension. Empty turns reporting off.
  */
 export const SENTRY_DSN = 'https://f3f6eb6b2dedf74af8ae92049925d72c@o4512641220870144.ingest.us.sentry.io/4512641461846016';
@@ -101,7 +101,7 @@ export function parseStack(stack: string | undefined): Frame[] {
     if (!m) continue;
     const [, fn, file, lineno, colno] = m;
     const base = file!.replace(/^file:\/\//, '').split(/[/\\]/).pop()!;
-    const inApp = /[/\\]ant2012\.sqltools-dynamodb-driver[^/\\]*[/\\]|[/\\]sqltools-dynamodb-driver[/\\](?:src|out)[/\\]/.test(file!);
+    const inApp = /[/\\]ant2012\.sqltools-driver-dynamodb[^/\\]*[/\\]|[/\\]sqltools-driver-dynamodb[/\\](?:src|out)[/\\]/.test(file!);
     frames.push({
       ...(fn ? { function: fn } : {}),
       filename: file!.startsWith('node:') ? file! : base,
@@ -120,7 +120,7 @@ export function toEvent(error: Error, context: ReportContext, env: Environment, 
     timestamp: now.toISOString(),
     platform: 'node',
     level: 'error',
-    release: `sqltools-dynamodb-driver@${env.extensionVersion}`,
+    release: `sqltools-driver-dynamodb@${env.extensionVersion}`,
     environment: 'production',
     // No user, no server name: Sentry would otherwise fill these from the request.
     user: { ip_address: null },
