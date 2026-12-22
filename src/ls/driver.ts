@@ -35,6 +35,10 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
   private tableCache = new Map<string, TableDescription>();
 
+  // DynamoDB pages have no offsets, only a token that continues the previous page.
+  // Keeps the token each Show Records page starts from, by table and page size.
+  private pageStarts = new Map<string, (string | undefined)[]>();
+
   public async open() {
     return this.guard('open', () => this.connect());
   }
@@ -64,6 +68,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     (await this.connection).destroy();
     this.connection = undefined as unknown as Promise<DynamoDBClient>;
     this.tableCache.clear();
+    this.pageStarts.clear();
   }
 
   public async testConnection() {
@@ -81,25 +86,12 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
     for (const statement of statements) {
       try {
-        const items: Row[] = [];
-        let nextToken: string | undefined;
-        do {
-          const res = await client.send(
-            new ExecuteStatementCommand({ Statement: statement, NextToken: nextToken, Limit: limit - items.length }),
-          );
-          (res.Items || []).forEach((i) => items.push(flatten(unmarshall(i))));
-          nextToken = res.NextToken;
-        } while (nextToken && items.length < limit);
-
+        const { items, nextToken } = await this.fetchItems(client, statement, limit);
         const messages = [this.prepareMessage(`${items.length} item(s)${nextToken ? ` (limited to ${limit})` : ''}`)];
         results.push(this.result(statement, opt, items, messages, await this.keyColumns(statement)));
       } catch (err) {
         reportError(err, 'query', this.credentials);
-        results.push({
-          ...this.result(statement, opt, [], [this.prepareMessage(err instanceof Error ? err.message : String(err))]),
-          error: true,
-          rawError: err instanceof Error ? err : new Error(String(err)),
-        });
+        results.push(this.failure(statement, opt, err));
       }
     }
     // The base class types results by the query's expected row type; ours are untyped rows.
@@ -107,7 +99,44 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   };
 
   public async showRecords(table: NSDatabase.ITable, opt: IQueryOptions & { limit: number; page?: number }) {
-    return this.query(`SELECT * FROM "${table.label}"`, opt);
+    const { limit, page: requested = 0 } = opt;
+    const client = await this.open();
+    const statement = `SELECT * FROM "${table.label}"`;
+    const key = JSON.stringify([table.label, limit]);
+    const starts = (requested > 0 && this.pageStarts.get(key)) || [undefined];
+    this.pageStarts.set(key, starts);
+
+    try {
+      // Continue from the nearest page with a known start, normally the requested one.
+      let page = Math.min(requested, starts.length - 1);
+      let items: Row[];
+      let more: boolean;
+      for (; ; page++) {
+        const res = await this.fetchItems(client, statement, limit, starts[page]);
+        items = res.items;
+        // A token doesn't mean there are more items: DynamoDB also returns one after the last item.
+        more = !!res.nextToken && (await this.fetchItems(client, statement, 1, res.nextToken)).items.length > 0;
+        if (more) starts[page + 1] = res.nextToken;
+        if (page === requested || !more) break;
+      }
+
+      const messages = [this.prepareMessage(`${items.length} item(s)${more ? ' (more available)' : ''}`)];
+      return [
+        {
+          ...this.result(statement, opt, items, messages, await this.keyColumns(statement)),
+          queryType: 'showRecords' as const,
+          queryParams: table,
+          page,
+          pageSize: limit,
+          // DynamoDB can't count items cheaply. One more than seen so far makes SQLTools offer the next page.
+          total: page * limit + items.length + (more ? 1 : 0),
+        },
+      ];
+    } catch (err) {
+      this.pageStarts.delete(key);
+      reportError(err, 'showRecords', this.credentials);
+      return [this.failure(statement, opt, err)];
+    }
   }
 
   public async describeTable(table: NSDatabase.ITable, opt: IQueryOptions) {
@@ -234,6 +263,27 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     } catch {
       return [];
     }
+  }
+
+  /** Reads up to `limit` items, following DynamoDB's pages from `nextToken`. */
+  private async fetchItems(client: DynamoDBClient, statement: string, limit: number, nextToken?: string) {
+    const items: Row[] = [];
+    do {
+      const res = await client.send(
+        new ExecuteStatementCommand({ Statement: statement, NextToken: nextToken, Limit: limit - items.length }),
+      );
+      (res.Items || []).forEach((i) => items.push(flatten(unmarshall(i))));
+      nextToken = res.NextToken;
+    } while (nextToken && items.length < limit);
+    return { items, nextToken };
+  }
+
+  private failure(statement: string, opt: IQueryOptions, err: unknown): NSDatabase.IResult {
+    return {
+      ...this.result(statement, opt, [], [this.prepareMessage(err instanceof Error ? err.message : String(err))]),
+      error: true,
+      rawError: err instanceof Error ? err : new Error(String(err)),
+    };
   }
 
   private result(
