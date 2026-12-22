@@ -66,6 +66,16 @@ describe('DynamoDB Local', () => {
     assert.deepEqual(seen, all.results.map((r) => r.title));
   });
 
+  it('keeps every digit of long numbers and shows nested sets', async () => {
+    const [insert, res] = await driver.query(
+      `INSERT INTO "${table}" VALUE {'year': 1900, 'title': 'Values', 'big': 1234567890123456789, 'info': {'tags': <<'a', 'b'>>}};
+       SELECT big, info FROM "${table}" WHERE "year" = 1900`,
+      {},
+    );
+    assert.equal(insert.error, undefined, JSON.stringify(insert.messages));
+    assert.deepEqual(JSON.parse(JSON.stringify(res.results)), [{ big: '1234567890123456789', info: '{"tags":["a","b"]}' }]);
+  });
+
   it('reports a bad statement as an error result', async () => {
     const [res] = await driver.query('SELECT * FROM "does_not_exist"', {});
     assert.equal(res.error, true);

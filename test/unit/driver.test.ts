@@ -89,8 +89,53 @@ describe('query', () => {
     assert.equal(calls.length, 2);
     assert.equal(calls[0].args[0].input.Limit, 3);
     assert.equal(calls[1].args[0].input.NextToken, 't1');
-    assert.equal(calls[1].args[0].input.Limit, 1);
     assert.match(messageText(res.messages[0]), /limited to 3/);
+  });
+
+  it('does not shrink later requests, because DynamoDB counts items before filtering', async () => {
+    ddb.on(ExecuteStatementCommand)
+      .resolvesOnce({ Items: items({ year: 1, title: 'a' }), NextToken: 't1' })
+      .resolvesOnce({ Items: items({ year: 2, title: 'b' }, { year: 3, title: 'c' }) });
+    const [res] = await makeDriver({ pageLimit: 2 }).query('SELECT * FROM "Movies" WHERE hit = true', {});
+
+    assert.equal(ddb.commandCalls(ExecuteStatementCommand)[1].args[0].input.Limit, undefined);
+    assert.deepEqual(res.results.map((r) => r.title), ['a', 'b']);
+    assert.match(messageText(res.messages[0]), /^2 item\(s\) \(limited to 2\)$/);
+  });
+
+  it('does not say limited when the items end exactly at the limit', async () => {
+    ddb.on(ExecuteStatementCommand).resolves({ Items: items({ year: 1, title: 'a' }, { year: 2, title: 'b' }) });
+    const [res] = await makeDriver({ pageLimit: 2 }).query('SELECT * FROM "Movies"', {});
+    assert.match(messageText(res.messages[0]), /^2 item\(s\)$/);
+  });
+
+  it.each([
+    ['5', 5],
+    ['-0.0000001', -0.0000001],
+    ['0.30000000000000004', 0.30000000000000004],
+    ['9007199254740991', 9007199254740991],
+    ['1234567890123456789', '1234567890123456789'],
+    ['0.12345678901234567890123', '0.12345678901234567890123'],
+    ['1e100', 1e100],
+  ])('shows the number %s without losing digits', async (n, expected) => {
+    ddb.on(ExecuteStatementCommand).resolves({ Items: [{ n: { N: n }, m: { M: { n: { N: n } } }, s: { NS: [n] } }] });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+    assert.equal(res.error, undefined);
+    // SQLTools sends results between processes as JSON.
+    const [row] = JSON.parse(JSON.stringify(res.results));
+    assert.equal(row.n, expected);
+    assert.deepEqual(JSON.parse(row.m), { n: expected });
+    assert.deepEqual(JSON.parse(row.s), [expected]);
+  });
+
+  it('shows sets as lists and binary as base64 at any depth', async () => {
+    const bin = new Uint8Array([1, 2]);
+    ddb.on(ExecuteStatementCommand).resolves({
+      Items: [{ m: { M: { tags: { SS: ['a', 'b'] }, l: { L: [{ B: bin }, { NULL: true }] } } }, bs: { BS: [bin] } }],
+    });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+    assert.deepEqual(JSON.parse(res.results[0].m as string), { tags: ['a', 'b'], l: ['AQI=', null] });
+    assert.equal(res.results[0].bs, '["AQI="]');
   });
 
   it('runs each statement and reports a failing one as an error result', async () => {
