@@ -24,6 +24,16 @@ gitGraph
 - There are no `dev` or `release` branches.
 - **Every release comes from `main`**, fixes included. Older versions get no separate fixes, and the release workflow refuses a tag that isn't on `main`.
 
+### Protection
+
+GitHub rulesets (repository Settings → Rules) enforce this, for the owner too:
+
+- **Protect main:** changes only through a squash-merged pull request whose CI checks pass (Node 22, Node 24 and DynamoDB Local); no deletion or force-push.
+- **Keep release tags:** a `v*` tag can't be moved or deleted.
+- **Only admins create release tags.**
+
+The required checks are listed by job name, so renaming a job in `ci.yml` means updating the *Protect main* ruleset.
+
 ## Versions
 
 - [Semantic versioning](https://semver.org).
