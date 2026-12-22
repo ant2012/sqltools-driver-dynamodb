@@ -380,7 +380,7 @@ export function splitStatements(text: string): string[] {
     hasCode = false;
   };
   // A comment, a quoted string or name (closed or not), or any other single character.
-  for (const [part] of text.matchAll(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'[^']*'?|"[^"]*"?|[\s\S]/g)) {
+  for (const [part] of text.matchAll(/--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'[^']*'?|"[^"]*"?|[\s\S]/g)) {
     if (part === ';') {
       end();
       continue;

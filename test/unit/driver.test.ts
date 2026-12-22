@@ -117,6 +117,7 @@ describe('query', () => {
     ['1234567890123456789', '1234567890123456789'],
     ['0.12345678901234567890123', '0.12345678901234567890123'],
     ['1e100', 1e100],
+    ['123456789012345000000000', 1.23456789012345e23],
   ])('shows the number %s without losing digits', async (n, expected) => {
     ddb.on(ExecuteStatementCommand).resolves({ Items: [{ n: { N: n }, m: { M: { n: { N: n } } }, s: { NS: [n] } }] });
     const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
@@ -225,6 +226,10 @@ describe('splitStatements', () => {
       `SELECT /* it's; "fine */ 2`,
       'SELECT 3 -- end;',
     ]);
+  });
+
+  it.each(['\n', '\r', '\r\n'])('ends a line comment at the line ending %j, as DynamoDB does', (eol) => {
+    assert.deepEqual(splitStatements(`SELECT 1 -- note;${eol}; SELECT 2`), ['SELECT 1 -- note;', 'SELECT 2']);
   });
 
   it('does not take dashes or slashes in quotes for comments', () => {
