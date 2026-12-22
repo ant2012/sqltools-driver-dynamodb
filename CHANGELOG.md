@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.3
+
+Needs VS Code 1.90 or later (was 1.80), because the AWS SDK needs Node 20.
+
+- Show Records has pages. It used to stop at the first 100 items. The page size is the connection's "Show records default limit" (50 by default).
+- Long numbers, such as 19-digit IDs, keep all their digits. They used to break the result or get rounded.
+- Sets inside maps and lists show as lists, and binary shows as base64.
+- Queries with a filter are much faster: they send far fewer requests to DynamoDB.
+- A query stops after 100 requests to DynamoDB and says so, so that a filter with few matches doesn't read a whole large table.
+- Semicolons, quotes and table names in comments no longer confuse a query, and text that is only a comment is skipped.
+- Describe Table and the explorer show a table as it is now, not as it was when you connected.
+- An attribute named `__proto__` no longer makes a query fail.
+
 ## 0.2.2
 
 - New connection icons in SQLTools: the orange cylinder from the Marketplace icon, with a green dot when connected, replacing the blue placeholder circles.
