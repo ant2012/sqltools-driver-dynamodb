@@ -103,6 +103,57 @@ describe('query', () => {
     assert.match(messageText(res.messages[0]), /^2 item\(s\) \(limited to 2\)$/);
   });
 
+  it('stops a filtered query after 100 requests and says so', async () => {
+    let n = 0;
+    ddb.on(ExecuteStatementCommand).callsFake(() => ({ Items: n++ ? [] : items({ year: 1, title: 'a' }), NextToken: n < 500 ? 't' : undefined }));
+    const [res] = await makeDriver().query('SELECT * FROM "Movies" WHERE hit = true', {});
+    assert.equal(n, 100);
+    assert.equal(res.results.length, 1);
+    assert.match(messageText(res.messages[0]), /^1 item\(s\) \(stopped after 100 requests, more may exist\)$/);
+  });
+
+  it('does not say stopped when the last allowed request finishes the query', async () => {
+    let n = 0;
+    ddb.on(ExecuteStatementCommand).callsFake(() => ({ Items: [], NextToken: ++n < 100 ? 't' : undefined }));
+    const [res] = await makeDriver().query('SELECT * FROM "Movies" WHERE hit = true', {});
+    assert.equal(n, 100);
+    assert.match(messageText(res.messages[0]), /^0 item\(s\)$/);
+  });
+
+  it('keeps attributes named like object members', async () => {
+    const odd = JSON.parse('{"__proto__":{"S":"p"},"m":{"M":{"__proto__":{"S":"q"}}},"toString":{"S":"t"}}');
+    ddb.on(ExecuteStatementCommand).resolves({ Items: [odd, { constructor: { S: 'c' } } as never] });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+    assert.deepEqual(res.cols, ['__proto__', 'm', 'toString', 'constructor']);
+    const rows = JSON.parse(JSON.stringify(res.results)).map((r: object) => Object.entries(r));
+    assert.deepEqual(rows, [
+      [['__proto__', 'p'], ['m', '{"__proto__":"q"}'], ['toString', 't'], ['constructor', null]],
+      [['__proto__', null], ['m', null], ['toString', null], ['constructor', 'c']],
+    ]);
+  });
+
+  it('shows a value the SDK could not read instead of failing', async () => {
+    // The SDK returns a top-level __proto__ attribute without its value.
+    const item = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true });
+    ddb.on(ExecuteStatementCommand).resolves({ Items: [item] });
+    const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
+    assert.equal(res.error, undefined);
+    assert.deepEqual(Object.values(res.results[0]), ['(unreadable)']);
+  });
+
+  it.each([
+    '-- FROM "Other"\nSELECT * FROM "Movies"',
+    'SELECT /* FROM Other */ * FROM Movies',
+    `SELECT 'FROM Other' FROM "Movies"`,
+    `SELECT "a FROM Other" FROM "Movies" WHERE x = 'y FROM Other'`,
+    'SELECT * FROM /* the */ "Movies"."byGenre"',
+  ])('finds the table of %j', async (statement) => {
+    ddb.on(ExecuteStatementCommand).resolves({ Items: items({ rating: 1, title: 't', year: 1 }) });
+    const [res] = await makeDriver().query(statement, {});
+    assert.deepEqual(ddb.commandCalls(DescribeTableCommand).map((c) => c.args[0].input.TableName), ['Movies']);
+    assert.deepEqual(res.cols, ['year', 'title', 'rating']);
+  });
+
   it('does not say limited when the items end exactly at the limit', async () => {
     ddb.on(ExecuteStatementCommand).resolves({ Items: items({ year: 1, title: 'a' }, { year: 2, title: 'b' }) });
     const [res] = await makeDriver({ pageLimit: 2 }).query('SELECT * FROM "Movies"', {});

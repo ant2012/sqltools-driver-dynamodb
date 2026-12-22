@@ -7,7 +7,7 @@ Not affiliated with SQLTools or Amazon Web Services.
 ## Features
 
 - **Connect** with the default AWS credential chain (environment, `~/.aws`, SSO, instance roles), a named profile, or access keys. Set an endpoint to use [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html).
-- **Run PartiQL:** `SELECT`, `INSERT`, `UPDATE` and `DELETE`, several at once separated by `;`. Each query returns at most the connection's item limit (100 by default).
+- **Run PartiQL:** `SELECT`, `INSERT`, `UPDATE` and `DELETE`, several at once separated by `;`. Each query returns at most the connection's item limit (100 by default), and stops after 100 requests to DynamoDB so that a filter with few matches doesn't read a whole large table.
 - **Readable results:** the table's partition and sort keys come first, nested maps, lists and sets show as JSON, binary as base64, and attributes an item doesn't have are empty. Numbers too long for JavaScript keep all their digits.
 - **Explorer:** tables with their key and index attributes, Show Records, page by page, and Describe Table.
 
