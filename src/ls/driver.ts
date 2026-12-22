@@ -86,8 +86,8 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
     for (const statement of statements) {
       try {
-        const { items, nextToken } = await this.fetchItems(client, statement, limit);
-        const messages = [this.prepareMessage(`${items.length} item(s)${nextToken ? ` (limited to ${limit})` : ''}`)];
+        const { items, limited } = await this.fetchMatches(client, statement, limit);
+        const messages = [this.prepareMessage(`${items.length} item(s)${limited ? ` (limited to ${limit})` : ''}`)];
         results.push(this.result(statement, opt, items, messages, await this.keyColumns(statement)));
       } catch (err) {
         reportError(err, 'query', this.credentials);
@@ -248,17 +248,35 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     }
   }
 
-  /** Reads up to `limit` items, following DynamoDB's pages from `nextToken`. */
+  /** Sends one request. `limit` is how many items DynamoDB reads, before it applies any filter. */
+  private async execute(client: DynamoDBClient, statement: string, limit?: number, nextToken?: string) {
+    const res = await client.send(new ExecuteStatementCommand({ Statement: statement, NextToken: nextToken, Limit: limit }));
+    const items = (res.Items || []).map((i) => flatten(unmarshall(i, { wrapNumbers: toNumber })));
+    return { items, nextToken: res.NextToken };
+  }
+
+  /** Reads up to `limit` items of an unfiltered statement. The returned token continues right after the last one. */
   private async fetchItems(client: DynamoDBClient, statement: string, limit: number, nextToken?: string) {
     const items: Row[] = [];
     do {
-      const res = await client.send(
-        new ExecuteStatementCommand({ Statement: statement, NextToken: nextToken, Limit: limit - items.length }),
-      );
-      (res.Items || []).forEach((i) => items.push(flatten(unmarshall(i))));
-      nextToken = res.NextToken;
+      const res = await this.execute(client, statement, limit - items.length, nextToken);
+      items.push(...res.items);
+      nextToken = res.nextToken;
     } while (nextToken && items.length < limit);
     return { items, nextToken };
+  }
+
+  /** Reads up to `limit` items of any statement. */
+  private async fetchMatches(client: DynamoDBClient, statement: string, limit: number) {
+    const { items, nextToken } = await this.execute(client, statement, limit);
+    let token = nextToken;
+    while (token && items.length < limit) {
+      // Too few items means a filter dropped some, so read full pages: a small limit would take many requests.
+      const res = await this.execute(client, statement, undefined, token);
+      items.push(...res.items);
+      token = res.nextToken;
+    }
+    return { items: items.slice(0, limit), limited: items.length > limit || !!token };
   }
 
   /** Reads the requested page, or the last one if there are fewer, and records in `starts` where the next begins. */
@@ -328,11 +346,25 @@ function keyRole(desc: TableDescription, attr: string): string {
 function flatten(item: Row): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(item)) {
-    if (v instanceof Set) out[k] = JSON.stringify([...v]);
-    else if (v !== null && typeof v === 'object' && !(v instanceof Uint8Array)) out[k] = JSON.stringify(v);
-    else out[k] = v;
+    const p = plain(v);
+    out[k] = p !== null && typeof p === 'object' ? JSON.stringify(p) : p;
   }
   return out;
+}
+
+/** The value as JSON can hold it: sets as lists, binary as base64. */
+function plain(v: unknown): unknown {
+  if (v instanceof Uint8Array) return Buffer.from(v).toString('base64');
+  if (v instanceof Set || Array.isArray(v)) return Array.from(v, plain);
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
+  return v;
+}
+
+/** DynamoDB numbers have up to 38 digits. One that a JavaScript number can't hold exactly stays text. */
+function toNumber(text: string): number | string {
+  const n = Number(text);
+  const digits = text.replace(/e.*$/i, '').replace(/[-+.]/g, '').replace(/^0+|0+$/g, '');
+  return digits.length <= 15 || String(n) === text ? n : text;
 }
 
 // Splits on semicolons outside quotes ('string', "identifier").

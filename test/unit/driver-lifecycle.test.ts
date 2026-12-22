@@ -57,14 +57,14 @@ describe('table actions', () => {
 });
 
 describe('values', () => {
-  it('keeps scalars, null and binary as they are', async () => {
+  it('keeps scalars and null as they are, and shows binary as base64', async () => {
     const bin = new Uint8Array([1, 2]);
     ddb.on(ExecuteStatementCommand).resolves({ Items: [marshall({ year: 1, title: 't', ok: true, nothing: null, bin })] });
     const [res] = await makeDriver().query('SELECT * FROM "Movies"', {});
     const row = res.results[0];
     assert.equal(row.ok, true);
     assert.equal(row.nothing, null);
-    assert.deepEqual(row.bin, bin);
+    assert.equal(row.bin, 'AQI=');
   });
 
   it('returns no rows and no columns for a statement that yields no items', async () => {
