@@ -9,7 +9,7 @@ Not affiliated with SQLTools or Amazon Web Services.
 - **Connect** with the default AWS credential chain (environment, `~/.aws`, SSO, instance roles), a named profile, or access keys. Set an endpoint to use [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html).
 - **Run PartiQL:** `SELECT`, `INSERT`, `UPDATE` and `DELETE`, several at once separated by `;`. Each query returns at most the connection's item limit (100 by default).
 - **Readable results:** the table's partition and sort keys come first, nested maps, lists and sets show as JSON, and attributes an item doesn't have are empty.
-- **Explorer:** tables with their key and index attributes, Show Records and Describe Table.
+- **Explorer:** tables with their key and index attributes, Show Records, page by page, and Describe Table.
 
 ## Getting started
 

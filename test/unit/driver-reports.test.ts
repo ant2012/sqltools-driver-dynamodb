@@ -26,6 +26,13 @@ describe('driver error reports', () => {
     expect(sent).toMatchObject([{ where: 'query', name: 'TypeError', message: 'bug in query' }]);
   });
 
+  it('reports a bug in Show Records and still shows it as an error result', async () => {
+    ddb.on(ExecuteStatementCommand).rejects(new TypeError('bug in paging'));
+    const [res] = await makeDriver().showRecords(table, { limit: 50 });
+    expect(res.error).toBe(true);
+    expect(sent).toMatchObject([{ where: 'showRecords', name: 'TypeError', message: 'bug in paging' }]);
+  });
+
   it('does not report an error DynamoDB returned for a query', async () => {
     ddb.on(ExecuteStatementCommand).rejects(notFound());
     const [res] = await makeDriver().query('SELECT * FROM "Nope"', {});

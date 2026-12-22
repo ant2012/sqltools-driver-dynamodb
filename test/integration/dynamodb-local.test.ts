@@ -54,6 +54,18 @@ describe('DynamoDB Local', () => {
     assert.deepEqual(res.results, [{ title: 'Interstellar' }]);
   });
 
+  it('pages through Show Records', async () => {
+    const [all] = await driver.query(`SELECT * FROM "${table}"`, {});
+    const seen: unknown[] = [];
+    for (let page = 0; page < all.results.length; page++) {
+      const [res] = await driver.showRecords({ label: table } as never, { limit: 1, page });
+      assert.equal(res.error, undefined);
+      assert.equal(res.total, Math.min(page + 2, all.results.length));
+      seen.push(...res.results.map((r) => r.title));
+    }
+    assert.deepEqual(seen, all.results.map((r) => r.title));
+  });
+
   it('reports a bad statement as an error result', async () => {
     const [res] = await driver.query('SELECT * FROM "does_not_exist"', {});
     assert.equal(res.error, true);
