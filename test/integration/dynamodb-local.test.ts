@@ -76,6 +76,14 @@ describe('DynamoDB Local', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(res.results)), [{ big: '1234567890123456789', info: '{"tags":["a","b"]}' }]);
   });
 
+  it('runs statements with comments', async () => {
+    const results = await driver.query(
+      `-- don't split; here\nSELECT title FROM "${table}" WHERE "year" = 2014; SELECT title /* nor; here */ FROM "${table}" WHERE "year" = 2010; -- done`,
+      {},
+    );
+    assert.deepEqual(results.map((r) => r.results), [[{ title: 'Interstellar' }], [{ title: 'Inception' }]]);
+  });
+
   it('reports a bad statement as an error result', async () => {
     const [res] = await driver.query('SELECT * FROM "does_not_exist"', {});
     assert.equal(res.error, true);

@@ -124,7 +124,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
   public async describeTable(table: NSDatabase.ITable, opt: IQueryOptions) {
     return this.guard('describeTable', async () => {
-      const desc = await this.describe(table.label);
+      const desc = await this.describe(table.label, true);
       const rows = (desc.AttributeDefinitions || []).map((a) => ({
         attribute: a.AttributeName,
         type: a.AttributeType,
@@ -146,7 +146,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
         case ContextValue.RESOURCE_GROUP:
           return this.listTables();
         case ContextValue.TABLE:
-          return this.listColumns(item.label);
+          return this.listColumns(item.label, true);
       }
       return [];
     });
@@ -206,8 +206,8 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   }
 
   // DynamoDB is schemaless: only key and index attributes are declared.
-  private async listColumns(tableName: string): Promise<NSDatabase.IColumn[]> {
-    const desc = await this.describe(tableName);
+  private async listColumns(tableName: string, fresh = false): Promise<NSDatabase.IColumn[]> {
+    const desc = await this.describe(tableName, fresh);
     return (desc.AttributeDefinitions || []).map((a) => {
       const role = keyRole(desc, a.AttributeName!);
       return {
@@ -226,7 +226,9 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     });
   }
 
-  private async describe(tableName: string) {
+  /** `fresh` asks DynamoDB again, for what the user opens. Otherwise a table is described once per connection. */
+  private async describe(tableName: string, fresh = false) {
+    if (fresh) this.tableCache.delete(tableName);
     let desc = this.tableCache.get(tableName);
     if (!desc) {
       const client = await this.connect();
@@ -367,23 +369,25 @@ function toNumber(text: string): number | string {
   return digits.length <= 15 || String(n) === text ? n : text;
 }
 
-// Splits on semicolons outside quotes ('string', "identifier").
+// Splits on semicolons outside quotes ('string', "identifier") and comments (-- and /* */).
 export function splitStatements(text: string): string[] {
   const out: string[] = [];
   let cur = '';
-  let quote: string | null = null;
-  for (const ch of text) {
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === ';') {
-      if (cur.trim()) out.push(cur.trim());
-      cur = '';
+  let hasCode = false;
+  const end = () => {
+    if (hasCode) out.push(cur.trim());
+    cur = '';
+    hasCode = false;
+  };
+  // A comment, a quoted string or name (closed or not), or any other single character.
+  for (const [part] of text.matchAll(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'[^']*'?|"[^"]*"?|[\s\S]/g)) {
+    if (part === ';') {
+      end();
       continue;
     }
-    cur += ch;
+    cur += part;
+    if (part.trim() && !part.startsWith('--') && !part.startsWith('/*')) hasCode = true;
   }
-  if (cur.trim()) out.push(cur.trim());
+  end();
   return out;
 }

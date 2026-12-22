@@ -48,6 +48,22 @@ describe('table actions', () => {
     assert.match(messageText(res.messages[0]), /Status: ACTIVE, items: 3/);
   });
 
+  it('describeTable and the explorer show the table as it is now', async () => {
+    const driver = makeDriver();
+    const expand = () => driver.getChildrenForItem({ item: { type: ContextValue.TABLE, label: 'Movies' } as never });
+    await driver.describeTable({ label: 'Movies' } as never, {});
+    ddb.on(DescribeTableCommand, { TableName: 'Movies' }).resolves({
+      Table: { ...moviesTable, TableStatus: 'UPDATING', AttributeDefinitions: moviesTable.AttributeDefinitions.slice(0, 2) } as never,
+    });
+    assert.deepEqual((await expand()).map((c) => c.label), ['year', 'title']);
+    const [res] = await driver.describeTable({ label: 'Movies' } as never, {});
+    assert.match(messageText(res.messages[0]), /Status: UPDATING/);
+
+    ddb.on(DescribeTableCommand, { TableName: 'Movies' }).rejects(new Error('not found'));
+    await assert.rejects(driver.describeTable({ label: 'Movies' } as never, {}), /not found/);
+    await assert.rejects(expand(), /not found/);
+  });
+
   it('describeTable shows an empty result for a table with no declared attributes', async () => {
     ddb.on(DescribeTableCommand, { TableName: 'Bare' }).resolves({ Table: { TableName: 'Bare' } });
     const [res] = await makeDriver().describeTable({ label: 'Bare' } as never, {});
@@ -140,9 +156,10 @@ describe('connection lifecycle', () => {
 
   it('forgets described tables on close', async () => {
     const driver = makeDriver();
-    await driver.describeTable({ label: 'Movies' } as never, {});
+    const tables = [{ label: 'Movies' } as NSDatabase.ITable];
+    await driver.searchItems(ContextValue.COLUMN, '', { tables });
     await driver.close();
-    await driver.describeTable({ label: 'Movies' } as never, {});
+    await driver.searchItems(ContextValue.COLUMN, '', { tables });
     assert.equal(ddb.commandCalls(DescribeTableCommand).length, 2);
   });
 

@@ -218,4 +218,20 @@ describe('splitStatements', () => {
       'SELECT 1',
     ]);
   });
+
+  it('ignores semicolons and quotes in comments', () => {
+    assert.deepEqual(splitStatements(`-- don't; stop\nSELECT 1; SELECT /* it's; "fine */ 2; SELECT 3 -- end;`), [
+      `-- don't; stop\nSELECT 1`,
+      `SELECT /* it's; "fine */ 2`,
+      'SELECT 3 -- end;',
+    ]);
+  });
+
+  it('does not take dashes or slashes in quotes for comments', () => {
+    assert.deepEqual(splitStatements(`SELECT '--a'; SELECT "/*b"; SELECT 5 - 1`), [`SELECT '--a'`, `SELECT "/*b"`, 'SELECT 5 - 1']);
+  });
+
+  it('drops a statement that is only comments', () => {
+    assert.deepEqual(splitStatements('SELECT 1; -- done\n/* bye; */'), ['SELECT 1']);
+  });
 });

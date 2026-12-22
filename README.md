@@ -33,7 +33,7 @@ When the extension fails unexpectedly, it sends an error report to the author's 
 - **Not reported:** expected outcomes, such as an error DynamoDB returned (access denied, missing table, invalid PartiQL), missing credentials or an unreachable endpoint.
 - At most 20 reports per VS Code session, each distinct error once.
 
-Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` turns them off. To turn off only this extension's reports, set `sqltoolsDynamodb.errorReports` to `false`. Details: [docs/error-reports.md](docs/error-reports.md).
+Reports follow VS Code's telemetry setting: setting `telemetry.telemetryLevel` to `off` or `crash` turns them off. To turn off only this extension's reports, set `sqltoolsDynamodb.errorReports` to `false`. Details: [docs/error-reports.md](docs/error-reports.md).
 
 ## Development
 
@@ -71,7 +71,7 @@ Unit tests use a fake DynamoDB client and a stand-in for the `vscode` module. `D
 
 ```bash
 npm run package
-code --install-extension dist/sqltools-driver-dynamodb-0.2.1.vsix
+code --install-extension dist/sqltools-driver-dynamodb-<version>.vsix
 ```
 
 If `code` isn't on your PATH, run **Shell Command: Install 'code' command in PATH** from the Command Palette, or use **Extensions → … → Install from VSIX…**.
