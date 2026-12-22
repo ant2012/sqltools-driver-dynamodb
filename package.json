@@ -2,7 +2,7 @@
   "name": "sqltools-driver-dynamodb",
   "displayName": "DynamoDB for SQLTools",
   "description": "Query Amazon DynamoDB with PartiQL and browse its tables in SQLTools.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "ant2012",
   "icon": "media/icon.png",
   "galleryBanner": {
