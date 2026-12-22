@@ -1,6 +1,7 @@
 import AbstractDriver from '@sqltools/base-driver';
 import { IConnectionDriver, IBaseQueries, IQueryOptions, MConnectionExplorer, NSDatabase, ContextValue } from '@sqltools/types';
 import {
+  AttributeValue,
   DynamoDBClient,
   DynamoDBClientConfig,
   ExecuteStatementCommand,
@@ -9,7 +10,6 @@ import {
   TableDescription,
 } from '@aws-sdk/client-dynamodb';
 import { fromIni } from '@aws-sdk/credential-providers';
-import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { randomUUID } from 'crypto';
 import { reportError } from './report';
 
@@ -25,6 +25,9 @@ interface DriverOptions {
 }
 
 const DEFAULT_PAGE_LIMIT = 100;
+
+// A filter that matches little would otherwise read a whole table, which costs money. Each request reads up to 1 MB.
+const MAX_REQUESTS_PER_QUERY = 100;
 
 type Row = Record<string, unknown>;
 
@@ -86,8 +89,8 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
     for (const statement of statements) {
       try {
-        const { items, limited } = await this.fetchMatches(client, statement, limit);
-        const messages = [this.prepareMessage(`${items.length} item(s)${limited ? ` (limited to ${limit})` : ''}`)];
+        const { items, incomplete } = await this.fetchMatches(client, statement, limit);
+        const messages = [this.prepareMessage(`${items.length} item(s)${incomplete ? ` (${incomplete})` : ''}`)];
         results.push(this.result(statement, opt, items, messages, await this.keyColumns(statement)));
       } catch (err) {
         reportError(err, 'query', this.credentials);
@@ -240,10 +243,10 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
 
   // Partition and sort key names of the statement's table, so they lead the result columns.
   private async keyColumns(statement: string): Promise<string[]> {
-    const table = statement.match(/\bFROM\s+(?:"([^"]+)"|([\w.-]+))/i);
+    const table = sourceTable(statement);
     if (!table) return [];
     try {
-      const desc = await this.describe(table[1] || table[2]);
+      const desc = await this.describe(table);
       return ['HASH', 'RANGE'].flatMap((t) => desc.KeySchema?.filter((k) => k.KeyType === t).map((k) => k.AttributeName!) || []);
     } catch {
       return [];
@@ -253,7 +256,7 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
   /** Sends one request. `limit` is how many items DynamoDB reads, before it applies any filter. */
   private async execute(client: DynamoDBClient, statement: string, limit?: number, nextToken?: string) {
     const res = await client.send(new ExecuteStatementCommand({ Statement: statement, NextToken: nextToken, Limit: limit }));
-    const items = (res.Items || []).map((i) => flatten(unmarshall(i, { wrapNumbers: toNumber })));
+    const items = (res.Items || []).map((i) => flatten(i));
     return { items, nextToken: res.NextToken };
   }
 
@@ -268,17 +271,18 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     return { items, nextToken };
   }
 
-  /** Reads up to `limit` items of any statement. */
+  /** Reads up to `limit` items of any statement. `incomplete` says why there may be more. */
   private async fetchMatches(client: DynamoDBClient, statement: string, limit: number) {
     const { items, nextToken } = await this.execute(client, statement, limit);
     let token = nextToken;
-    while (token && items.length < limit) {
+    for (let requests = 1; token && items.length < limit; requests++) {
+      if (requests === MAX_REQUESTS_PER_QUERY) return { items, incomplete: `stopped after ${requests} requests, more may exist` };
       // Too few items means a filter dropped some, so read full pages: a small limit would take many requests.
       const res = await this.execute(client, statement, undefined, token);
       items.push(...res.items);
       token = res.nextToken;
     }
-    return { items: items.slice(0, limit), limited: items.length > limit || !!token };
+    return { items: items.slice(0, limit), incomplete: items.length > limit || token ? `limited to ${limit}` : undefined };
   }
 
   /** Reads the requested page, or the last one if there are fewer, and records in `starts` where the next begins. */
@@ -319,10 +323,10 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     leadingCols: string[] = [],
   ): NSDatabase.IResult {
     const cols = Array.from(new Set([...leadingCols, ...items.flatMap((r) => Object.keys(r))])).filter((c) =>
-      items.some((r) => c in r),
+      items.some((r) => Object.hasOwn(r, c)),
     );
     // Items are sparse: give every row every column, null where the item lacks the attribute.
-    const rows = items.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null])));
+    const rows = items.map((r) => Object.fromEntries(cols.map((c) => [c, Object.hasOwn(r, c) ? r[c] : null])));
     return {
       cols,
       connId: this.getId(),
@@ -345,21 +349,33 @@ function keyRole(desc: TableDescription, attr: string): string {
 }
 
 // Nested maps, lists and sets are shown as JSON in the results grid.
-function flatten(item: Row): Row {
-  const out: Row = {};
-  for (const [k, v] of Object.entries(item)) {
-    const p = plain(v);
-    out[k] = p !== null && typeof p === 'object' ? JSON.stringify(p) : p;
-  }
-  return out;
+function flatten(item: Record<string, AttributeValue>): Row {
+  return mapValues(item, (v) => {
+    const p = toPlain(v);
+    return p !== null && typeof p === 'object' ? JSON.stringify(p) : p;
+  });
 }
 
-/** The value as JSON can hold it: sets as lists, binary as base64. */
-function plain(v: unknown): unknown {
-  if (v instanceof Uint8Array) return Buffer.from(v).toString('base64');
-  if (v instanceof Set || Array.isArray(v)) return Array.from(v, plain);
-  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
-  return v;
+/** Unlike assigning properties, this keeps an attribute named `__proto__`. */
+function mapValues<T>(map: Record<string, T>, fn: (v: T) => unknown): Row {
+  return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fn(v)]));
+}
+
+/** A DynamoDB value as JSON can hold it: sets as lists, binary as base64. */
+function toPlain(v: AttributeValue | undefined): unknown {
+  // The SDK returns a top-level attribute named `__proto__` without its value.
+  if (!v) return '(unreadable)';
+  if (v.N !== undefined) return toNumber(v.N);
+  if (v.B) return toBase64(v.B);
+  if (v.M) return mapValues(v.M, toPlain);
+  if (v.L) return v.L.map(toPlain);
+  if (v.NS) return v.NS.map(toNumber);
+  if (v.BS) return v.BS.map(toBase64);
+  return v.S ?? v.BOOL ?? v.SS ?? null;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64');
 }
 
 /** DynamoDB numbers have up to 38 digits. One that a JavaScript number can't hold exactly stays text. */
@@ -367,6 +383,20 @@ function toNumber(text: string): number | string {
   const n = Number(text);
   const digits = text.replace(/e.*$/i, '').replace(/[-+.]/g, '').replace(/^0+|0+$/g, '');
   return digits.length <= 15 || String(n) === text ? n : text;
+}
+
+// A comment, a quoted string or name (closed or not), or any other single character.
+const TOKENS = /--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'[^']*'?|"[^"]*"?|[\s\S]/g;
+const isComment = (token: string) => token.startsWith('--') || token.startsWith('/*');
+
+/** The first table the statement reads from, ignoring comments and quoted text. */
+function sourceTable(statement: string): string | undefined {
+  const code = statement.replace(TOKENS, (t) => (isComment(t) ? ' ' : t.startsWith("'") ? "''" : t));
+  // Matching quoted names too skips over any that contain FROM.
+  for (const [, quoted, plain] of code.matchAll(/\bFROM\s+(?:"([^"]+)"|([\w.-]+))|"[^"]*"/gi)) {
+    if (quoted || plain) return quoted || plain;
+  }
+  return undefined;
 }
 
 // Splits on semicolons outside quotes ('string', "identifier") and comments (-- and /* */).
@@ -379,14 +409,13 @@ export function splitStatements(text: string): string[] {
     cur = '';
     hasCode = false;
   };
-  // A comment, a quoted string or name (closed or not), or any other single character.
-  for (const [part] of text.matchAll(/--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'[^']*'?|"[^"]*"?|[\s\S]/g)) {
+  for (const [part] of text.matchAll(TOKENS)) {
     if (part === ';') {
       end();
       continue;
     }
     cur += part;
-    if (part.trim() && !part.startsWith('--') && !part.startsWith('/*')) hasCode = true;
+    if (part.trim() && !isComment(part)) hasCode = true;
   }
   end();
   return out;

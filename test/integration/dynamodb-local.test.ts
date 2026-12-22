@@ -10,6 +10,14 @@ const table = `it_movies_${Date.now()}`;
 const admin = new DynamoDBClient({ region: 'us-east-1', endpoint, credentials: { accessKeyId: 'local', secretAccessKey: 'local' } });
 const driver = makeDriver({ endpoint });
 
+/** Runs statements that must succeed. */
+async function run(statements: string) {
+  const results = await driver.query(statements, {});
+  assert.ok(results.every((r) => !r.error), JSON.stringify(results.map((r) => r.messages)));
+  return results;
+}
+
+// Every test can run alone: the two movies are there from the start, and a test deletes what it adds.
 describe('DynamoDB Local', () => {
   beforeAll(async () => {
     await admin.send(new CreateTableCommand({
@@ -19,6 +27,10 @@ describe('DynamoDB Local', () => {
       BillingMode: 'PAY_PER_REQUEST',
     }));
     await waitUntilTableExists({ client: admin, maxWaitTime: 30 }, { TableName: table });
+    await run(
+      `INSERT INTO "${table}" VALUE {'year': 2010, 'title': 'Inception', 'info': {'director': 'Nolan'}};
+       INSERT INTO "${table}" VALUE {'year': 2014, 'title': 'Interstellar', 'rating': 8.7}`,
+    );
   });
 
   afterAll(async () => {
@@ -31,14 +43,7 @@ describe('DynamoDB Local', () => {
     await driver.testConnection();
   });
 
-  it('inserts and selects sparse items', async () => {
-    const inserts = await driver.query(
-      `INSERT INTO "${table}" VALUE {'year': 2010, 'title': 'Inception', 'info': {'director': 'Nolan'}};
-       INSERT INTO "${table}" VALUE {'year': 2014, 'title': 'Interstellar', 'rating': 8.7}`,
-      {},
-    );
-    assert.ok(inserts.every((r) => !r.error), JSON.stringify(inserts.map((r) => r.messages)));
-
+  it('selects sparse items', async () => {
     const [res] = await driver.query(`SELECT * FROM "${table}"`, {});
     assert.equal(res.error, undefined);
     assert.deepEqual(res.cols.slice(0, 2), ['year', 'title']);
@@ -56,6 +61,7 @@ describe('DynamoDB Local', () => {
 
   it('pages through Show Records', async () => {
     const [all] = await driver.query(`SELECT * FROM "${table}"`, {});
+    assert.equal(all.results.length, 2);
     const seen: unknown[] = [];
     for (let page = 0; page < all.results.length; page++) {
       const [res] = await driver.showRecords({ label: table } as never, { limit: 1, page });
@@ -66,14 +72,25 @@ describe('DynamoDB Local', () => {
     assert.deepEqual(seen, all.results.map((r) => r.title));
   });
 
-  it('keeps every digit of long numbers and shows nested sets', async () => {
-    const [insert, res] = await driver.query(
+  it('inserts, reads back and deletes long numbers and nested sets', async () => {
+    const [, read, , gone] = await run(
       `INSERT INTO "${table}" VALUE {'year': 1900, 'title': 'Values', 'big': 1234567890123456789, 'info': {'tags': <<'a', 'b'>>}};
-       SELECT big, info FROM "${table}" WHERE "year" = 1900`,
-      {},
+       SELECT big, info FROM "${table}" WHERE "year" = 1900;
+       DELETE FROM "${table}" WHERE "year" = 1900 AND "title" = 'Values';
+       SELECT * FROM "${table}" WHERE "year" = 1900`,
     );
-    assert.equal(insert.error, undefined, JSON.stringify(insert.messages));
-    assert.deepEqual(JSON.parse(JSON.stringify(res.results)), [{ big: '1234567890123456789', info: '{"tags":["a","b"]}' }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(read.results)), [{ big: '1234567890123456789', info: '{"tags":["a","b"]}' }]);
+    assert.deepEqual(gone.results, []);
+  });
+
+  it('reads attributes named like object members', async () => {
+    const [, read] = await run(
+      `INSERT INTO "${table}" VALUE {'year': 1901, 'title': 'Names', '__proto__': 'lost by the SDK', 'toString': 't', 'info': {'__proto__': 'p'}};
+       SELECT * FROM "${table}" WHERE "year" = 1901;
+       DELETE FROM "${table}" WHERE "year" = 1901 AND "title" = 'Names'`,
+    );
+    const row = Object.fromEntries(Object.entries(read.results[0]).map(([k, v]) => [`_${k}`, v]));
+    assert.deepEqual(row, { _year: 1901, _title: 'Names', ___proto__: '(unreadable)', _toString: 't', _info: '{"__proto__":"p"}' });
   });
 
   it('runs statements with comments', async () => {
