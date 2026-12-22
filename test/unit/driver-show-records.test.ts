@@ -91,6 +91,14 @@ describe('showRecords paging', () => {
     assert.deepEqual([res.page, res.total], [1, 3]);
   });
 
+  it('keeps the page when only the check for a next page fails', async () => {
+    ddb.on(ExecuteStatementCommand).resolvesOnce({ Items: [marshall({ id: 0 }), marshall({ id: 1 })], NextToken: '2' }).rejects(new Error('throttled'));
+    const [res] = await makeDriver().showRecords(table, { limit: 2 });
+    assert.equal(res.error, undefined);
+    assert.deepEqual(ids(res), [0, 1]);
+    assert.equal(res.total, 3);
+  });
+
   it('returns an error result, then starts over from the first page', async () => {
     fakeTable(6);
     const driver = makeDriver();
@@ -99,6 +107,8 @@ describe('showRecords paging', () => {
     const [failed] = await driver.showRecords(table, { limit: 2, page: 1 });
     assert.equal(failed.error, true);
     assert.match(messageText(failed.messages[0]), /token expired/);
+    // SQLTools re-runs a result from these fields.
+    assert.deepEqual([failed.queryType, failed.queryParams, failed.page, failed.pageSize], ['showRecords', table, 1, 2]);
 
     fakeTable(6);
     ddb.resetHistory();

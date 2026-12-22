@@ -106,36 +106,19 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
     const starts = (requested > 0 && this.pageStarts.get(key)) || [undefined];
     this.pageStarts.set(key, starts);
 
-    try {
-      // Continue from the nearest page with a known start, normally the requested one.
-      let page = Math.min(requested, starts.length - 1);
-      let items: Row[];
-      let more: boolean;
-      for (; ; page++) {
-        const res = await this.fetchItems(client, statement, limit, starts[page]);
-        items = res.items;
-        // A token doesn't mean there are more items: DynamoDB also returns one after the last item.
-        more = !!res.nextToken && (await this.fetchItems(client, statement, 1, res.nextToken)).items.length > 0;
-        if (more) starts[page + 1] = res.nextToken;
-        if (page === requested || !more) break;
-      }
+    // SQLTools pages and re-runs the result from these fields.
+    const paging = { queryType: 'showRecords' as const, queryParams: table, pageSize: limit };
 
+    try {
+      const { items, page, more } = await this.readPage(client, statement, limit, starts, requested);
       const messages = [this.prepareMessage(`${items.length} item(s)${more ? ' (more available)' : ''}`)];
-      return [
-        {
-          ...this.result(statement, opt, items, messages, await this.keyColumns(statement)),
-          queryType: 'showRecords' as const,
-          queryParams: table,
-          page,
-          pageSize: limit,
-          // DynamoDB can't count items cheaply. One more than seen so far makes SQLTools offer the next page.
-          total: page * limit + items.length + (more ? 1 : 0),
-        },
-      ];
+      // DynamoDB can't count items cheaply. One more than seen so far makes SQLTools offer the next page.
+      const total = page * limit + items.length + (more ? 1 : 0);
+      return [{ ...this.result(statement, opt, items, messages, await this.keyColumns(statement)), ...paging, page, total }];
     } catch (err) {
       this.pageStarts.delete(key);
       reportError(err, 'showRecords', this.credentials);
-      return [this.failure(statement, opt, err)];
+      return [{ ...this.failure(statement, opt, err), ...paging, page: requested }];
     }
   }
 
@@ -276,6 +259,28 @@ export default class DynamoDBDriver extends AbstractDriver<DynamoDBClient, Drive
       nextToken = res.NextToken;
     } while (nextToken && items.length < limit);
     return { items, nextToken };
+  }
+
+  /** Reads the requested page, or the last one if there are fewer, and records in `starts` where the next begins. */
+  private async readPage(client: DynamoDBClient, statement: string, limit: number, starts: (string | undefined)[], requested: number) {
+    // Continue from the nearest page with a known start, normally the requested one.
+    for (let page = Math.min(requested, starts.length - 1); ; page++) {
+      const { items, nextToken } = await this.fetchItems(client, statement, limit, starts[page]);
+      const more = await this.hasMore(client, statement, nextToken);
+      if (more) starts[page + 1] = nextToken;
+      if (page === requested || !more) return { items, page, more };
+    }
+  }
+
+  /** A token doesn't mean there are more items: DynamoDB also returns one after the last item. */
+  private async hasMore(client: DynamoDBClient, statement: string, nextToken?: string): Promise<boolean> {
+    if (!nextToken) return false;
+    try {
+      return (await this.fetchItems(client, statement, 1, nextToken)).items.length > 0;
+    } catch {
+      // Keep the page already read, and let the next one show the error if it lasts.
+      return true;
+    }
   }
 
   private failure(statement: string, opt: IQueryOptions, err: unknown): NSDatabase.IResult {
