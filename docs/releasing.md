@@ -22,7 +22,7 @@ gitGraph
 - **`main`** is the only long-lived branch. It must always build and pass CI.
 - **Feature branches** (`feature/<topic>`, `fix/<topic>`) are short-lived. Each one is merged into `main` through a pull request once CI passes. Pull requests are **squash-merged** (one commit per PR, titled after the PR), and GitHub deletes the branch automatically after the merge. The repository allows only squash merges.
 - There are no `dev` or `release` branches.
-- **Hotfix for an older version:** only when an older release needs a fix that can't wait for the next release from `main`. Cut `release/<major>.<minor>` from that version's tag, fix it there, tag a patch release, and cherry-pick the fix to `main`.
+- **Every release comes from `main`**, fixes included. Older versions get no separate fixes, and the release workflow refuses a tag that isn't on `main`.
 
 ## Versions
 
@@ -40,7 +40,7 @@ gitGraph
    ```
 
 4. The tag triggers the release workflow, which:
-   - checks that the tag matches `package.json`
+   - checks that the tag is on `main` and matches `package.json`
    - builds, type-checks, lints and runs the unit tests, and the integration tests against DynamoDB Local
    - publishes the extension to the **VS Code Marketplace** (`vsce publish`) and to **Open VSX** (`ovsx publish`), adding `--pre-release` for odd minors
    - creates a **GitHub Release** with the `.vsix` attached and the changelog section as notes
